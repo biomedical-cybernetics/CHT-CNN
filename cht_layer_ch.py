@@ -175,24 +175,24 @@ class Conv2d_CHT(nn.Module):
         self.register_buffer('mask', mask)
 
 
-    # def forward(self, x):
-    #     masked_weight = self.weight * self.mask.view(self.c_out, self.c_in, 1, 1)
-    #     if self.bias is not None:
-    #         out = F.conv2d(x, masked_weight, self.bias, stride=self.stride, padding=self.padding)
-    #     else:
-    #         out = F.conv2d(x, masked_weight, stride=self.stride, padding=self.padding)
-    #     return out
-
     def forward(self, x):
-        W1 = self.weight
-        W2 = self.weight.detach()
         masked_weight = self.weight * self.mask.view(self.c_out, self.c_in, 1, 1)
-        masked_weight = W1 - W2 + masked_weight.detach()
         if self.bias is not None:
             out = F.conv2d(x, masked_weight, self.bias, stride=self.stride, padding=self.padding)
         else:
             out = F.conv2d(x, masked_weight, stride=self.stride, padding=self.padding)
         return out
+
+    # def forward(self, x):
+    #     W1 = self.weight
+    #     W2 = self.weight.detach()
+    #     masked_weight = self.weight * self.mask.view(self.c_out, self.c_in, 1, 1)
+    #     masked_weight = W1 - W2 + masked_weight.detach()
+    #     if self.bias is not None:
+    #         out = F.conv2d(x, masked_weight, self.bias, stride=self.stride, padding=self.padding)
+    #     else:
+    #         out = F.conv2d(x, masked_weight, stride=self.stride, padding=self.padding)
+    #     return out
 
 
     @torch.no_grad()
