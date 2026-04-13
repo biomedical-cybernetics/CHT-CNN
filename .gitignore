@@ -1,0 +1,8 @@
+test*
+temp*
+collect_*.py
+
+.rsyncignore
+
+__pycache__/
+.venv/

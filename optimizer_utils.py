@@ -1,8 +1,103 @@
 from collections.abc import Iterable, Mapping
 
 import torch
+from torch.optim import SGD
 
 from muon import SingleDeviceMuon
+
+
+class NormSGD(SGD):
+    """SGD variant with always-on second-moment velocity normalization."""
+
+    def __init__(
+        self,
+        params,
+        lr=1e-3,
+        momentum=0,
+        dampening=0,
+        weight_decay=0,
+        nesterov=False,
+        *,
+        maximize=False,
+        beta2=0.99,
+        eps=1e-8,
+    ):
+        super().__init__(
+            params,
+            lr=lr,
+            momentum=momentum,
+            dampening=dampening,
+            weight_decay=weight_decay,
+            nesterov=nesterov,
+            maximize=maximize,
+        )
+        if not 0.0 <= beta2 < 1.0:
+            raise ValueError(f'Invalid beta2 value: {beta2}')
+        if eps <= 0.0:
+            raise ValueError(f'Invalid eps value: {eps}')
+        for group in self.param_groups:
+            group['beta2'] = beta2
+            group['eps'] = eps
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+
+        for group in self.param_groups:
+            weight_decay = group['weight_decay']
+            momentum = group['momentum']
+            dampening = group['dampening']
+            nesterov = group['nesterov']
+            lr = group['lr']
+            maximize = group['maximize']
+            beta2 = group['beta2']
+            eps = group['eps']
+
+            for p in group['params']:
+                if p.grad is None:
+                    continue
+
+                grad = p.grad
+                if maximize:
+                    grad = -grad
+
+                if weight_decay != 0:
+                    grad = grad.add(p, alpha=weight_decay)
+
+                state = self.state[p]
+                if 'velocity' not in state:
+                    state['velocity'] = torch.zeros_like(p, dtype=torch.float32)
+                    state['velocity_step'] = 0
+
+                g32 = grad.float()
+                velocity = state['velocity']
+                state['velocity_step'] += 1
+
+                velocity.mul_(beta2).addcmul_(g32, g32, value=(1 - beta2))
+                bc2 = 1 - beta2 ** state['velocity_step']
+                v_hat = velocity / bc2
+                grad_norm = g32 / (v_hat.sqrt() + eps)
+                d_p = grad_norm.to(dtype=p.dtype)
+
+                if momentum != 0:
+                    buf = state.get('momentum_buffer')
+                    if buf is None:
+                        buf = torch.clone(d_p).detach()
+                        state['momentum_buffer'] = buf
+                    else:
+                        buf.mul_(momentum).add_(d_p, alpha=(1 - dampening))
+
+                    if nesterov:
+                        d_p = d_p.add(buf, alpha=momentum)
+                    else:
+                        d_p = buf
+
+                p.add_(d_p, alpha=-lr)
+
+        return loss
 
 def _iter_optimizer_params(optimizer):
     for group in optimizer.param_groups:

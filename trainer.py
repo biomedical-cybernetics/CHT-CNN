@@ -26,7 +26,7 @@ from dataclasses import fields
 from utils import TinyImageNetDataset, save_checkpoint_for_training, load_checkpoint_for_training
 from config import STORAGE_DIR
 from utils import DatasetWrapper
-from optimizer_utils import reset_momentum, mask_momentum
+from optimizer_utils import NormSGD, reset_momentum, mask_momentum
 
 
 def _weight_momentum_by_param(optimizer):
@@ -470,6 +470,16 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
 
     if args.optimizer == 'sgd':
         optimizer = optim.SGD(model.parameters(), lr=learning_rate, momentum=0.9, weight_decay=args.weight_decay, nesterov=True)
+    elif args.optimizer == 'normsgd':
+        optimizer = NormSGD(
+            model.parameters(),
+            lr=learning_rate,
+            momentum=0.9,
+            weight_decay=args.weight_decay,
+            nesterov=True,
+            beta2=0.99,
+            eps=1e-8,
+        )
     elif args.optimizer == 'adamw':
         optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=args.weight_decay)
     elif args.optimizer == 'muon':
