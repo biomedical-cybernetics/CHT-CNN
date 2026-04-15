@@ -27,7 +27,14 @@ class BaseCHTModel(nn.Module):
         num_active, num_all = 0, 0
         for module in self.modules():
             if isinstance(module, Conv2d_CHT):
-                result = module.evolve(weight_momentum_by_param)
+
+                momentum = None
+                if weight_momentum_by_param is not None:
+                    momentum = weight_momentum_by_param.get(module.weight)
+                    if self.cht_config.remove_method == 'mwm':
+                        assert momentum is not None
+
+                result = module.evolve(momentum)
                 if result is not None:
                     n_active, n_all = result
                     num_active += n_active
