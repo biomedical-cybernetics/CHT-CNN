@@ -34,6 +34,12 @@ class CHTConfig:
     dnm_param: str
 
     percolation: bool
+    
+    # Haven't included in readme
+    use_glia: bool
+    glia_hiddensize: int
+    glia_nonlinear: str
+    glia_pooling_type: str
 
     # implemented later
     mlp_sparsity: float
@@ -174,6 +180,38 @@ class Conv2d_CHT(nn.Module):
             raise ValueError(f'Invalid init method: {self.init_method}')
         self.register_buffer('mask', mask)
 
+        # ===== Contextual Modulation part =====
+        # args: use_glia, glia_hiddensize, glia_nonlinear-('sigmoid'), glia_pooling_type-(None, 'avg', 'max')
+        self.use_glia = cht_config.use_glia
+        if self.use_glia:
+            self.glia_hiddensize = cht_config.glia_hiddensize
+            self.glia_nonlinear = cht_config.glia_nonlinear
+            
+            if self.glia_nonlinear == 'sigmoid':
+                self.expert_nonlinear = nn.Sigmoid()  # 或和MLP一样配置
+            else:
+                raise ValueError(f"Unknown nonlinear type: {self.glia_nonlinear}")
+
+            self.glia_pooling_type = cht_config.glia_pooling_type
+
+            if self.glia_pooling_type is None:
+                self.glia_flag = True
+            else:
+                if self.glia_pooling_type == 'avg':
+                    self.glia_pooling = nn.AdaptiveAvgPool2d((1, 1))
+                elif self.glia_pooling_type == 'max':
+                    self.glia_pooling = nn.AdaptiveMaxPool2d((1, 1))
+                else:
+                    raise ValueError(f"Unknown pooling type: {self.glia_pooling_type}")
+            
+            self.glia_mlp = nn.Sequential(
+                nn.Linear(self.c_in, self.glia_hiddensize),
+                nn.SiLU(),
+                nn.Linear(self.glia_hiddensize, self.c_out)
+            )
+            nn.init.kaiming_uniform_(self.glia_mlp[0].weight, a=math.sqrt(5))
+            nn.init.kaiming_uniform_(self.glia_mlp[2].weight, a=math.sqrt(5))
+
 
     def forward(self, x):
         masked_weight = self.weight * self.mask.view(self.c_out, self.c_in, 1, 1)
@@ -181,6 +219,24 @@ class Conv2d_CHT(nn.Module):
             out = F.conv2d(x, masked_weight, self.bias, stride=self.stride, padding=self.padding)
         else:
             out = F.conv2d(x, masked_weight, stride=self.stride, padding=self.padding)
+
+        # ===== Contextual Modulation =====
+        if self.use_glia:
+            if self.glia_pooling_type is None:
+                self.glia_input_size_0 = x.size(2) * x.size(3)  # H*W
+                self.glia_output_size_0 = 1
+                if self.glia_flag:
+                    self.glia_flag = False
+                    self.glia_mlp_0 = nn.Linear(self.glia_input_size_0, self.glia_output_size_0).to(x.device)
+                    nn.init.kaiming_uniform_(self.glia_mlp_0.weight, a=math.sqrt(5))
+                glia_input = x.view(x.size(0), x.size(1), -1)  # (B, C, H*W)
+                glia_input = self.glia_mlp_0(glia_input).squeeze(-1)  # (B, C_out)
+            else:
+                glia_input = self.glia_pooling(x).view(x.size(0), -1)  # (B, C_out)
+            glia_output = self.glia_mlp(glia_input) # (B, glia_output_size)
+            glia_output = 2 * self.expert_nonlinear(glia_output)
+            glia_output = glia_output.view(glia_output.size(0), glia_output.size(1), 1, 1)  # (B, C_out, 1, 1)
+            out = out * glia_output
         return out
 
     # def forward(self, x):

@@ -29,6 +29,10 @@ class Args:
     dnm_param: str              # DNM search parameters string
 
     percolation: bool           # Whether to enable percolation-related behavior
+    use_glia: bool
+    glia_hiddensize: int
+    glia_nonlinear: str
+    glia_pooling_type: str
 
     # Optimizer behavior when masks change
     # '' (default): keep optimizer as-is
@@ -198,6 +202,29 @@ def create_parser() -> argparse.ArgumentParser:
         '--percolation',
         action='store_true',
         help='Enable percolation-related behavior'
+    )
+    sparsity_group.add_argument(
+        '--use_glia',
+        action='store_true',
+        help='Enable glia contextual modulation'
+    )
+    sparsity_group.add_argument(
+        '--glia_hiddensize',
+        type=int,
+        default=0,
+        help='Hidden size for glia MLP'
+    )
+    sparsity_group.add_argument(
+        '--glia_nonlinear',
+        type=str,
+        default='sigmoid',
+        help='Nonlinearity type used in glia branch'
+    )
+    sparsity_group.add_argument(
+        '--glia_pooling_type',
+        type=str,
+        default=None,
+        help="Pooling type for glia input: None, 'avg', or 'max'"
     )
 
     # Task parameters
