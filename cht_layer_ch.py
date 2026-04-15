@@ -38,7 +38,7 @@ class CHTConfig:
     # implemented later
     mlp_sparsity: float
     mwm_option: str
-    regrow_zero: bool = False
+    regrow_zero: bool
 
 
 class Conv2d_CHT(nn.Module):
@@ -210,6 +210,7 @@ class Conv2d_CHT(nn.Module):
             ss_num_zeros = int(ss_sparsity * self.c_out * self.c_in)
             ss_num_active = self.c_out * self.c_in - ss_num_zeros
             ss_num_update = int(self.link_update_ratio * ss_num_active)
+            self.num_update = self.num_active - (ss_num_active - ss_num_update)
             self._ss_pending = (ss_sparsity, ss_num_zeros, ss_num_active, ss_num_update)
 
         self._last_remove_pos = self._remove(momentum)
@@ -229,16 +230,17 @@ class Conv2d_CHT(nn.Module):
             self.sparsity = ss_sparsity
             self.num_zeros = ss_num_zeros
             self.num_active = ss_num_active
+            self.num_update = ss_num_update
             self._ss_pending = None
 
-        total_links = self.c_out * self.c_in
-        num_zeros_after_regrow = int(self.sparsity * total_links)
-        num_active_after_regrow = total_links - num_zeros_after_regrow
-        num_active_now = int(self.mask.sum().item())
-        self.num_update = num_active_after_regrow - num_active_now
+        # total_links = self.c_out * self.c_in
+        # num_zeros_after_regrow = int(self.sparsity * total_links)
+        # num_active_after_regrow = total_links - num_zeros_after_regrow
+        # num_active_now = int(self.mask.sum().item())
+        # self.num_update = num_active_after_regrow - num_active_now
         
-        if self.num_update == 0:  # for remove - regrow - perc - regrow loop
-            return self.mask.sum().item(), self.mask.numel()
+        # if self.num_update == 0:  # for remove - regrow - perc - regrow loop
+        #     return self.mask.sum().item(), self.mask.numel()
 
         regrow_pos = self._regrow()
         if self.regrow_zero:
@@ -261,10 +263,47 @@ class Conv2d_CHT(nn.Module):
         return self.mask.sum().item(), self.mask.numel()
 
 
+    # @torch.no_grad()
+    # def evolve(self, momentum=None):
+    #     self.remove(momentum)
+    #     return self.regrow()
+
     @torch.no_grad()
     def evolve(self, momentum=None):
-        self.remove(momentum)
-        return self.regrow()
+        if self.sparsity == 0. or self.link_update_ratio == 0.:
+            return self.mask.sum().item(), self.mask.numel()
+        
+        # remove
+        if self.use_ss and self.evolve_count < self.ss_duration:
+            ind = -self.ss_k * (self.evolve_count - self.ss_duration / 2)
+            self.evolve_count += 1
+            ss_sparsity = self.ss_sparsity_initial + \
+                (self.sparsity_target - self.ss_sparsity_initial) / (1 + math.e**ind)
+            ss_num_zeros = int(ss_sparsity * self.c_out * self.c_in)
+            ss_num_active = self.c_out * self.c_in - ss_num_zeros
+            ss_num_update = int(self.link_update_ratio * ss_num_active)
+            self.num_update = self.num_active - (ss_num_active - ss_num_update)
+
+        remove_pos = self._remove(momentum)
+        assert self.mask.sum().item() == self.num_active - self.num_update, \
+            f'{self.mask.sum().item() = } != {self.num_active - self.num_update = }'
+        
+        # regrow
+        if self.use_ss and self.evolve_count < self.ss_duration:
+            self.sparsity = ss_sparsity
+            self.num_zeros = ss_num_zeros
+            self.num_active = ss_num_active
+            self.num_update = ss_num_update
+
+        regrow_pos = self._regrow()
+        assert self.mask.sum().item() == self.num_active, \
+            f'{self.mask.sum().item() = } != {self.num_active = }'
+        
+        # update delta for softness
+        if self.soft and self.delta < self.delta_max:
+            self.delta += self.delta_d
+        
+        return self.mask.sum().item(), self.mask.numel()
     
 
     def _remove(self, momentum=None):

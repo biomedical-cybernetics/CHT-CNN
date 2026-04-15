@@ -70,46 +70,46 @@ def _weight_momentum_by_param_union(optimizers):
     return merged or None
 
 
-class TeeStream:
-    def __init__(self, *streams):
-        self.streams = streams
+# class TeeStream:
+#     def __init__(self, *streams):
+#         self.streams = streams
 
-    def write(self, data):
-        for stream in self.streams:
-            stream.write(data)
-        return len(data)
+#     def write(self, data):
+#         for stream in self.streams:
+#             stream.write(data)
+#         return len(data)
 
-    def flush(self):
-        for stream in self.streams:
-            stream.flush()
+#     def flush(self):
+#         for stream in self.streams:
+#             stream.flush()
 
-    def isatty(self):
-        return any(getattr(stream, 'isatty', lambda: False)() for stream in self.streams)
+#     def isatty(self):
+#         return any(getattr(stream, 'isatty', lambda: False)() for stream in self.streams)
 
-    def fileno(self):
-        for stream in self.streams:
-            if hasattr(stream, 'fileno'):
-                return stream.fileno()
-        raise OSError('No file descriptor available')
+#     def fileno(self):
+#         for stream in self.streams:
+#             if hasattr(stream, 'fileno'):
+#                 return stream.fileno()
+#         raise OSError('No file descriptor available')
 
 
-def setup_output_logging(output_dir):
-    if output_dir is None:
-        return
+# def setup_output_logging(output_dir):
+#     if output_dir is None:
+#         return
 
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    log_file_path = output_dir / 'log.txt'
+#     output_dir = Path(output_dir)
+#     output_dir.mkdir(parents=True, exist_ok=True)
+#     log_file_path = output_dir / 'log.txt'
 
-    # Avoid wrapping streams repeatedly in the same process.
-    if getattr(sys.stdout, '_tee_log_path', None) == str(log_file_path):
-        return
+#     # Avoid wrapping streams repeatedly in the same process.
+#     if getattr(sys.stdout, '_tee_log_path', None) == str(log_file_path):
+#         return
 
-    log_file = open(log_file_path, 'a', encoding='utf-8', buffering=1)
-    sys.stdout = TeeStream(sys.__stdout__, log_file)
-    sys.stderr = TeeStream(sys.__stderr__, log_file)
-    sys.stdout._tee_log_path = str(log_file_path)
-    sys.stderr._tee_log_path = str(log_file_path)
+#     log_file = open(log_file_path, 'a', encoding='utf-8', buffering=1)
+#     sys.stdout = TeeStream(sys.__stdout__, log_file)
+#     sys.stderr = TeeStream(sys.__stderr__, log_file)
+#     sys.stdout._tee_log_path = str(log_file_path)
+#     sys.stderr._tee_log_path = str(log_file_path)
 
 
 def save_checkpoint(model, checkpoint_path):
@@ -829,16 +829,20 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 if process_id == 0:
                     print('\nEvolving...')
 
-                if args.optimizer == 'muon':
-                    weight_momentum_by_param = _weight_momentum_by_param_union(optimizers)
-                else:
-                    weight_momentum_by_param = _weight_momentum_by_param_union(optimizer)
+                weight_momentum_by_param = None
+                if args.remove_method == 'mwm':
+                    if args.optimizer == 'muon':
+                        weight_momentum_by_param = _weight_momentum_by_param_union(optimizers)
+                    else:
+                        weight_momentum_by_param = _weight_momentum_by_param_union(optimizer)
                 
                 # remove - perc - regrow loop
-                model.remove(weight_momentum_by_param)
                 if args.percolation:
+                    model.remove(weight_momentum_by_param)
                     model.percolate(verbose=(process_id == 0))
-                num_active, num_all = model.regrow()
+                    num_active, num_all = model.regrow()
+                else:
+                    num_active, num_all = model.evolve(weight_momentum_by_param)
 
                 # # remove - regrow - perc - regrow loop
                 # model.remove()
@@ -938,7 +942,7 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
     else:
         checkpoint = None
 
-    setup_output_logging(checkpoint)
+    # setup_output_logging(checkpoint)
 
     # Parse GPU from args.gpus
     device = None

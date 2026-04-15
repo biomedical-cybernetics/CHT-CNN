@@ -24,13 +24,16 @@ class BaseCHTModel(nn.Module):
         raise NotImplementedError("Subclasses must implement forward method")
     
     def evolve(self, weight_momentum_by_param=None):
-        """
-        Keep backward-compatible evolve entrypoint.
-        Equivalent to calling remove() then regrow().
-        """
-        self.remove(weight_momentum_by_param)
-        self.percolate()
-        return self.regrow()
+        num_active, num_all = 0, 0
+        for module in self.modules():
+            if isinstance(module, Conv2d_CHT):
+                result = module.evolve(weight_momentum_by_param)
+                if result is not None:
+                    n_active, n_all = result
+                    num_active += n_active
+                    num_all += n_all
+        
+        return num_active, num_all
 
     def remove(self, weight_momentum_by_param=None):
         """
@@ -112,6 +115,7 @@ class BaseCHTModel(nn.Module):
         Args:
             verbose: If True, print per-layer sparsity after percolation.
         """
+        print(f'Percolating...')
         cht_layers = [m for m in self.modules() if isinstance(m, Conv2d_CHT)]
         if len(cht_layers) <= 1:
             return
