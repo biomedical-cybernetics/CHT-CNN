@@ -47,6 +47,17 @@ class CHTConfig:
     regrow_zero: bool
 
 
+class LearnableSigmoid(nn.Module):
+    def __init__(self, init_alpha=1.0):
+        super().__init__()
+        # alpha 是可学习参数
+        self.alpha = nn.Parameter(torch.tensor(init_alpha))
+
+    def forward(self, x):
+        alpha = torch.clamp(self.alpha, min=0.01, max=10.0)
+        return torch.sigmoid(alpha * x)
+
+
 class Conv2d_CHT(nn.Module):
 
     @staticmethod
@@ -181,7 +192,7 @@ class Conv2d_CHT(nn.Module):
         self.register_buffer('mask', mask)
 
         # ===== Contextual Modulation part =====
-        # args: use_glia, glia_hiddensize, glia_nonlinear-('sigmoid'), glia_pooling_type-(None, 'avg', 'max')
+        # args: use_glia, glia_hiddensize, glia_nonlinear-('sigmoid', 'learnable_sigmoid'), glia_pooling_type-(None, 'avg', 'max')
         self.use_glia = cht_config.use_glia
         if self.use_glia:
             self.glia_hiddensize = cht_config.glia_hiddensize
@@ -189,6 +200,8 @@ class Conv2d_CHT(nn.Module):
             
             if self.glia_nonlinear == 'sigmoid':
                 self.expert_nonlinear = nn.Sigmoid()  # 或和MLP一样配置
+            if self.glia_nonlinear == 'learnable_sigmoid':
+                self.expert_nonlinear = LearnableSigmoid()
             else:
                 raise ValueError(f"Unknown nonlinear type: {self.glia_nonlinear}")
 
