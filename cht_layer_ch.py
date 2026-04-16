@@ -458,6 +458,9 @@ class Conv2d_CHT(nn.Module):
             regrow_pos.view(-1)[indices] = True
         elif self.regrow_method == 'L3n':
             regrow_pos = self._get_L3n_regrow_pos()
+        elif self.regrow_method == 'degree_sum':
+            # option in ['sum', 'prod', 'inverse_sum', 'inverse_prod', 'inverse*_sum', 'inverse*_prod']
+            regrow_pos = self._get_new_regrow_pos(option)
         else:
             raise ValueError(f'Invalid regrow method: {self.regrow_method}')
 
@@ -511,6 +514,25 @@ class Conv2d_CHT(nn.Module):
             regrow_pos.view(-1)[indices] = True
 
         return regrow_pos
+
+    def _get_new_regrow_pos(self, option):
+        regrow_pos = torch.zeros_like(self.mask, dtype=torch.bool)
+
+        am = self.mask.clone()
+
+        DTPATHS1 = am.float()
+        TDPATHS1 = DTPATHS1.transpose(1, 0)
+        scores = self._get_legacy_degree_scores(DTPATHS1, TDPATHS1, option)
+        if not self.soft:
+            scores[self.mask.flatten(1)] = -1
+            _, indices = torch.topk(scores.flatten(), k=self.num_update)
+            regrow_pos.view(-1)[indices] = True
+        else:
+            indices = self._soft_select(
+                scores, self.mask, self.num_update, self.delta)
+            regrow_pos.view(-1)[indices] = True
+
+        return regrow_pos
     
 
     def _soft_select(self, scores, omitted_pos, num, delta):
@@ -528,3 +550,28 @@ class Conv2d_CHT(nn.Module):
             scores[omitted_pos] = -1
             _, indices = torch.topk(scores.flatten(), k=num)
         return indices
+
+    def _get_legacy_degree_scores(self, dtpaths1: torch.Tensor, tdpaths1: torch.Tensor, option: str) -> torch.Tensor:
+        """Direct CH3-equivalent degree score used by the current spatial legacy approximation.
+
+        For the current chunk_size=1 CH3 path, the existing diagonal-only logic collapses to
+        scores_one_k[i, p] = row_degree(i) + col_degree(p). Expose that form directly so we can
+        compare it against the legacy implementation without the intermediate reciprocal algebra.
+        """
+        row_degree = torch.sum(dtpaths1, dim=-1, dtype=torch.float32)
+        col_degree = torch.sum(tdpaths1, dim=-1, dtype=torch.float32)
+
+        if option == "sum":
+            return row_degree.unsqueeze(-1) + col_degree.unsqueeze(1)
+        elif option == "prod":
+            return row_degree.unsqueeze(-1) * col_degree.unsqueeze(1)
+        elif option == "inverse_sum":
+            return (1 / (row_degree.unsqueeze(-1))) + (1 / (col_degree.unsqueeze(1)))
+        elif option == "inverse_prod":
+            return (1 / (row_degree.unsqueeze(-1))) * (1 / (col_degree.unsqueeze(1)))
+        elif option == "inverse*_sum":
+            return (1 / (row_degree.unsqueeze(-1)+1)) + (1 / (col_degree.unsqueeze(1)+1))
+        elif option == "inverse*_prod":
+            return (1 / (row_degree.unsqueeze(-1)+1)) * (1 / (col_degree.unsqueeze(1)+1))
+        else:
+            raise ValueError(f"Unknown option {option} for legacy degree scores")
