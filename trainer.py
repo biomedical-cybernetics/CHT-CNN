@@ -70,6 +70,23 @@ def _weight_momentum_by_param_union(optimizers):
     return merged or None
 
 
+def _weight_gradient_by_param_union(optimizers):
+    if optimizers is None:
+        return None
+    if not isinstance(optimizers, (list, tuple)):
+        optimizers = [optimizers]
+    merged = {}
+    for opt in optimizers:
+        if opt is None:
+            continue
+        for group in opt.param_groups:
+            for param in group['params']:
+                if param.grad is None:
+                    continue
+                merged[param] = param.grad.detach().clone()
+    return merged or None
+
+
 # class TeeStream:
 #     def __init__(self, *streams):
 #         self.streams = streams
@@ -831,7 +848,13 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
 
                 weight_momentum_by_param = None
                 if args.remove_method == 'mwm':
-                    if args.optimizer == 'muon':
+                    if args.mwm_option == 'b12':
+                        if args.optimizer == 'muon':
+                            weight_momentum_by_param = _weight_gradient_by_param_union(optimizers)
+                        else:
+                            weight_momentum_by_param = _weight_gradient_by_param_union(optimizer)
+                        assert weight_momentum_by_param is not None
+                    elif args.optimizer == 'muon':
                         weight_momentum_by_param = _weight_momentum_by_param_union(optimizers)
                     else:
                         weight_momentum_by_param = _weight_momentum_by_param_union(optimizer)

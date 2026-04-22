@@ -428,12 +428,12 @@ class Conv2d_CHT(nn.Module):
                     scores = avg_weight
                 else:
                     if options[1] == 'linear':
-                        ratio = self.evolve_count / mwm_duration
-                        scores = avg_weight * ratio + avg_momentum * (1 - ratio)
+                        alpha = self.evolve_count / mwm_duration
+                        scores = avg_weight * alpha + avg_momentum * (1 - alpha)
                     elif options[1] == 'sigmoid':
                         ind = -6 * (self.evolve_count - mwm_duration / 2)
-                        ratio = 1 / (1 + math.e**ind)
-                        scores = avg_weight * ratio + avg_momentum * (1 - ratio)
+                        alpha = 1 / (1 + math.e**ind)
+                        scores = avg_weight * alpha + avg_momentum * (1 - alpha)
                     else:
                         raise ValueError(f'Invalid mwm option: {self.mwm_option}')
             else:
@@ -463,11 +463,16 @@ class Conv2d_CHT(nn.Module):
                 elif option == 'b9':
                     scores = avg_weight ** (2 - avg_momentum / (1 + avg_momentum))
                 elif option == 'b10':
-                    pass
+                    mwm_duration = 10
+                    alpha = self.evolve_count / mwm_duration
+                    scores = (avg_weight ** alpha) * (torch.max(avg_weight, avg_momentum) ** (1 - alpha))
                 elif option == 'b11':
-                    pass
+                    mwm_duration = 10
+                    ind = -6 * (self.evolve_count - mwm_duration / 2)
+                    alpha = 1 / (1 + math.e**ind)
+                    scores = (avg_weight ** alpha) * (torch.max(avg_weight, avg_momentum) ** (1 - alpha))
                 elif option == 'b12':
-                    pass
+                    scores = avg_momentum  # G is passed in rather than M for b12, from trainer.py
                 elif option == 'b13':
                     pass
                 elif option == 'b14':
