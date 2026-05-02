@@ -47,6 +47,8 @@ class CHTConfig:
     mwm_duration: int
     regrow_zero: bool
 
+    ds_option: str
+
 
 class LearnableSigmoid(nn.Module):
     def __init__(self, init_alpha=1.0):
@@ -111,6 +113,7 @@ class Conv2d_CHT(nn.Module):
         self.link_update_ratio = cht_config.link_update_ratio
         self.remove_method = cht_config.remove_method
         self.mwm_option = cht_config.mwm_option
+        self.ds_option = cht_config.ds_option
         self.mwm_duration = cht_config.mwm_duration
         self.regrow_method = cht_config.regrow_method
         self.ch_method = cht_config.ch_method
@@ -515,8 +518,7 @@ class Conv2d_CHT(nn.Module):
         elif self.regrow_method == 'L3n':
             regrow_pos = self._get_L3n_regrow_pos()
         elif self.regrow_method == 'degree_sum':
-            # option in ['sum', 'prod', 'inverse_sum', 'inverse_prod', 'inverse*_sum', 'inverse*_prod']
-            regrow_pos = self._get_new_regrow_pos(option)
+            regrow_pos = self._get_new_regrow_pos(self.ds_option)
         else:
             raise ValueError(f'Invalid regrow method: {self.regrow_method}')
 
@@ -625,9 +627,9 @@ class Conv2d_CHT(nn.Module):
             return (1 / (row_degree.unsqueeze(-1))) + (1 / (col_degree.unsqueeze(1)))
         elif option == "inverse_prod":
             return (1 / (row_degree.unsqueeze(-1))) * (1 / (col_degree.unsqueeze(1)))
-        elif option == "inverse*_sum":
+        elif option == "inverse_sum_i":
             return (1 / (row_degree.unsqueeze(-1)+1)) + (1 / (col_degree.unsqueeze(1)+1))
-        elif option == "inverse*_prod":
+        elif option == "inverse_prod_i":
             return (1 / (row_degree.unsqueeze(-1)+1)) * (1 / (col_degree.unsqueeze(1)+1))
         else:
             raise ValueError(f"Unknown option {option} for legacy degree scores")

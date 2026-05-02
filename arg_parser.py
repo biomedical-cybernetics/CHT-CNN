@@ -10,6 +10,7 @@ class Args:
     link_update_ratio: float
     remove_method: str
     mwm_option: str             # Magnitude-with-momentum removal scoring variant
+    ds_option: str              # Dataset / downstream scheduling option string
     mwm_duration: int
     regrow_method: str
     ch_method: str              # Cannistraci-Hebb method variant
@@ -109,6 +110,12 @@ def create_parser() -> argparse.ArgumentParser:
         type=str,
         default='norm_linear_10',
         help="Scoring option when remove_method is 'mwm'"
+    )
+    sparsity_group.add_argument(
+        '--ds_option',
+        type=str,
+        default='',
+        help='Degree sum option'
     )
     sparsity_group.add_argument(
         '--mwm_duration',
