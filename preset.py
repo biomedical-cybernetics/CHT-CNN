@@ -16,6 +16,20 @@ from arg_parser import Args
 
 
 # Model-Dataset configs
+
+
+# ------ ResNet-18 ------
+RESNET18_CIFAR10_BASE = {
+    'model_type': 'ResNet18',
+    'dataset': 'CIFAR10',
+    'num_epochs': 200,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
 RESNET18_CIFAR100_BASE = {
     'model_type': 'ResNet18',
     'dataset': 'CIFAR100',
@@ -24,8 +38,25 @@ RESNET18_CIFAR100_BASE = {
     'learning_rate': 0.1,
     'weight_decay': 5e-4,
 
-    'num_processes': 5,
+    'num_processes': 3,
 }
+
+RESNET18_TINY_BASE = {
+    'model_type': 'ResNet18',
+    'dataset': 'TINY',
+    'num_epochs': 200,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
+# ------ ResNet-50 ------
+
+# ------ VGG-16 ------
+
+# ------
 
 RESNET18_CIFAR100_BASE_ADAMW = {
     'model_type': 'ResNet18',
@@ -49,16 +80,18 @@ RESNET18_CIFAR100_BASE_MUON = {
     'optimizer': 'muon',
 }
 
-RESNET18_TINY_BASE = {
+
+
+RESNET18_IMAGENET_BASE = {
     'model_type': 'ResNet18',
-    'dataset': 'TINY',
-    'num_epochs': 150,
+    'dataset': 'IMAGENET',
+    'num_epochs': 100,
     'batch_size': 128,
     'learning_rate': 0.1,
     'weight_decay': 5e-4,
-
-    'num_processes': 3,
 }
+
+# ------ Methods ------
 
 DENSE_BASE = {
     'sparsity': 0.0,
@@ -67,7 +100,7 @@ DENSE_BASE = {
 }
 
 SET_BASE = {
-    'sparsity': 0.78,
+    'sparsity': 0.70,
     'mlp_sparsity': 0.0,
     'link_update_ratio': 0.5,
     'remove_method': 'wm',
@@ -77,32 +110,16 @@ SET_BASE = {
     'use_ss': False,
 }
 
-CHT_BASE = {
-    'sparsity': 0.78,
-    'mlp_sparsity': 0.0,
-    'link_update_ratio': 0.5,
-    'remove_method': 'wm',
-    'regrow_method': 'L3n',
+# CHT_BASE = {
+#     'sparsity': 0.70,
+#     'mlp_sparsity': 0.0,
+#     'link_update_ratio': 0.5,
+#     'remove_method': 'wm',
+#     'regrow_method': 'L3n',
 
-    'soft': False,
-    'use_ss': False,
-}
-
-CHTs_BASE = {
-    'sparsity': 0.78,
-    'mlp_sparsity': 0.0,
-    'link_update_ratio': 0.5,
-    'remove_method': 'wm',
-    'regrow_method': 'L3n',
-
-    'soft': True,
-    'delta': 0.20,
-    'delta_max': 1.00,
-    'delta_d': 0.005,
-    'delta_remove': 1.0,
-
-    'use_ss': False,
-}
+#     'soft': False,
+#     'use_ss': False,
+# }
 
 CHTss_BASE = {
     'sparsity': 0.70,
@@ -127,33 +144,41 @@ CHTss_BASE = {
 # Preset configurations dictionary
 PRESET_CONFIGS = {
 
-    'res18-cifar100-ds': {
-        **RESNET18_CIFAR100_BASE,
-        **DENSE_BASE,
+    # ------ ResNet-18 ------
+    'res18-cifar10-chtss': {
+        **RESNET18_CIFAR10_BASE,
+        **CHTss_BASE,
     },
 
-    'res18-cifar100-cht': {
-        **RESNET18_CIFAR100_BASE,
-        **CHT_BASE,
-    },
-
-    'res18-cifar100-chts': {
-        **RESNET18_CIFAR100_BASE,
-        **CHTs_BASE,
-    },
-
-    'res18-cifar100-chts5': {
-        **RESNET18_CIFAR100_BASE,
-        **CHTs_BASE,
-        'delta': 0.5,
-        'delta_max': 0.5,
-        'delta_d': 0.0,
-        'delta_remove': 0.5,
+    'res18-cifar10-set': {
+        **RESNET18_CIFAR10_BASE,
+        **SET_BASE,
     },
 
     'res18-cifar100-chtss': {
         **RESNET18_CIFAR100_BASE,
         **CHTss_BASE,
+    },
+
+    'res18-cifar100-set': {
+        **RESNET18_CIFAR100_BASE,
+        **SET_BASE,
+    },
+
+    'res18-tiny-chtss': {
+        **RESNET18_TINY_BASE,
+        **CHTss_BASE,
+    },
+
+    # ------ ResNet-50 ------
+
+    # ------ VGG-16 ------
+
+    # ------
+
+    'res18-cifar100-ds': {
+        **RESNET18_CIFAR100_BASE,
+        **DENSE_BASE,
     },
 
     'res18-cifar100-chtss-adamw': {
@@ -171,9 +196,15 @@ PRESET_CONFIGS = {
         **DENSE_BASE,
     },
 
-    'res18-tiny-cht': {
-        **RESNET18_TINY_BASE,
-        **CHT_BASE,
+
+    'res18-imagenet-ds': {
+        **RESNET18_IMAGENET_BASE,
+        **DENSE_BASE,
+    },
+
+    'res18-imagenet-chtss': {
+        **RESNET18_IMAGENET_BASE,
+        **CHTss_BASE,
     },
 }
 
