@@ -3,6 +3,7 @@ from multiprocessing import Pool
 import numpy as np
 import os
 import json
+import traceback
 from datetime import datetime
 from pathlib import Path
 from dataclasses import fields
@@ -156,6 +157,19 @@ def generate_summary_files(args: Args, results: list, summary_stats: dict, check
     print(f'[INFO] Summary files generated: {summary_txt_file} and {summary_json_file}')
 
 
+def write_error_to_result_dir(checkpoint_dir: str, process_id: int, error: Exception):
+    error_file = Path(checkpoint_dir) / f'process{process_id}-error.txt'
+    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    with open(error_file, 'w', encoding='utf-8') as f:
+        f.write(f'Timestamp: {timestamp}\n')
+        f.write(f'Process ID: {process_id}\n')
+        f.write(f'Error Type: {type(error).__name__}\n')
+        f.write(f'Error Message: {str(error)}\n\n')
+        f.write('Traceback:\n')
+        f.write(traceback.format_exc())
+    print(f'[INFO] Error details saved to: {error_file}')
+
+
 def run_single_process_experiment(args: Args):
     """
     Run single process experiment (num_processes=1)
@@ -236,6 +250,7 @@ def run_single_process_experiment(args: Args):
         
     except Exception as e:
         print(f'[ERROR] Training failed: {str(e)}')
+        write_error_to_result_dir(checkpoint_dir, process_id=0, error=e)
         raise
 
 
@@ -277,6 +292,7 @@ def run_multiprocess_experiment(args: Args):
                 print(f'  Loss-based - Test accuracy: {loss_based["test_accuracy"]:.2f}%, Best validation accuracy: {loss_based["best_val_accuracy"]:.2f}%, Best epoch: {loss_based["best_epoch"]}')
             except Exception as e:
                 print(f'[Process {i}] Training failed: {str(e)}')
+                write_error_to_result_dir(checkpoint_dir, process_id=i, error=e)
                 print(f'Terminating all processes due to failure in process {i}')
                 pool.terminate()
                 pool.join()
