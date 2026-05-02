@@ -391,16 +391,13 @@ def load_data(dataset_name, batch_size, seed, process_id=0):
             transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
         ])
         
-        imagenet_root = data_dir / 'ImageNet'
-        
-        train_dataset = datasets.ImageNet(
-            root=imagenet_root,
-            split='train'
+        imagenet_root = data_dir / 'imagenet'
+        train_dataset = datasets.ImageFolder(
+            root=imagenet_root / 'train'
         )
-        
-        test_dataset = datasets.ImageNet(
-            root=imagenet_root,
-            split='val',
+
+        test_dataset = datasets.ImageFolder(
+            root=imagenet_root / 'test',
             transform=test_transform
         )
     elif dataset_name.upper() == 'TINY':
@@ -848,7 +845,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
 
                 weight_momentum_by_param = None
                 if args.remove_method == 'mwm':
-                    if args.mwm_option == 'b12':
+                    if args.mwm_option == 'b12' or args.mwm_option.endswith('-grad'):
                         if args.optimizer == 'muon':
                             weight_momentum_by_param = _weight_gradient_by_param_union(optimizers)
                         else:

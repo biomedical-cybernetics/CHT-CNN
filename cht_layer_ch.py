@@ -44,6 +44,7 @@ class CHTConfig:
     # implemented later
     mlp_sparsity: float
     mwm_option: str
+    mwm_duration: int
     regrow_zero: bool
 
 
@@ -110,6 +111,7 @@ class Conv2d_CHT(nn.Module):
         self.link_update_ratio = cht_config.link_update_ratio
         self.remove_method = cht_config.remove_method
         self.mwm_option = cht_config.mwm_option
+        self.mwm_duration = cht_config.mwm_duration
         self.regrow_method = cht_config.regrow_method
         self.ch_method = cht_config.ch_method
 
@@ -409,76 +411,87 @@ class Conv2d_CHT(nn.Module):
             assert momentum is not None
             assert self.soft is False or self.delta_remove == 1.
 
-            options = self.mwm_option.split('_')
-            if len(options) == 3:
-                avg_weight = self.weight.abs().mean(-1).mean(-1)
-                avg_momentum = momentum.abs().mean(-1).mean(-1)
+            # options = self.mwm_option.split('_')
+            # if len(options) == 3:
+            #     avg_weight = self.weight.abs().mean(-1).mean(-1)
+            #     avg_momentum = momentum.abs().mean(-1).mean(-1)
 
-                if options[0] == 'norm':
-                    avg_weight /= avg_weight.mean()
-                    avg_momentum /= avg_momentum.mean()
-                elif options[0] == 'std':
-                    avg_weight = (avg_weight - avg_weight.mean()) / avg_weight.std()
-                    avg_momentum = (avg_momentum - avg_momentum.mean()) / avg_momentum.std()
-                else:
-                    raise ValueError(f'Invalid mwm option: {self.mwm_option}')
+            #     if options[0] == 'norm':
+            #         avg_weight /= avg_weight.mean()
+            #         avg_momentum /= avg_momentum.mean()
+            #     elif options[0] == 'std':
+            #         avg_weight = (avg_weight - avg_weight.mean()) / avg_weight.std()
+            #         avg_momentum = (avg_momentum - avg_momentum.mean()) / avg_momentum.std()
+            #     else:
+            #         raise ValueError(f'Invalid mwm option: {self.mwm_option}')
             
-                mwm_duration = int(options[2])
-                if self.evolve_count >= mwm_duration:
-                    scores = avg_weight
-                else:
-                    if options[1] == 'linear':
-                        alpha = self.evolve_count / mwm_duration
-                        scores = avg_weight * alpha + avg_momentum * (1 - alpha)
-                    elif options[1] == 'sigmoid':
-                        ind = -6 * (self.evolve_count - mwm_duration / 2)
-                        alpha = 1 / (1 + math.e**ind)
-                        scores = avg_weight * alpha + avg_momentum * (1 - alpha)
-                    else:
-                        raise ValueError(f'Invalid mwm option: {self.mwm_option}')
-            else:
-                # norm, fixed ratio
-                avg_weight = self.weight.abs().mean(-1).mean(-1)
-                avg_momentum = momentum.abs().mean(-1).mean(-1)
-                avg_weight /= avg_weight.mean()
-                avg_momentum /= avg_momentum.mean()
+            #     mwm_duration = int(options[2])
+            #     if self.evolve_count >= mwm_duration:
+            #         scores = avg_weight
+            #     else:
+            #         if options[1] == 'linear':
+            #             alpha = self.evolve_count / mwm_duration
+            #             scores = avg_weight * alpha + avg_momentum * (1 - alpha)
+            #         elif options[1] == 'sigmoid':
+            #             ind = -6 * (self.evolve_count - mwm_duration / 2)
+            #             alpha = 1 / (1 + math.e**ind)
+            #             scores = avg_weight * alpha + avg_momentum * (1 - alpha)
+            #         else:
+            #             raise ValueError(f'Invalid mwm option: {self.mwm_option}')
+            # else:
+            # norm, fixed ratio
+            avg_weight = self.weight.abs().mean(-1).mean(-1)
+            avg_momentum = momentum.abs().mean(-1).mean(-1)
+            avg_weight /= avg_weight.mean()
+            avg_momentum /= avg_momentum.mean()
 
+            if self.mwm_option.endswith('-grad'):
+                option = self.mwm_option.split('-grad')[0]
+            else:
                 option = self.mwm_option
-                if option == 'b1':
-                    scores = avg_momentum
-                elif option == 'b2':
-                    scores = avg_weight + avg_momentum
-                elif option == 'b3':
-                    scores = avg_weight * avg_momentum
-                elif option == 'b4':
-                    scores = avg_weight * torch.max(avg_weight, avg_momentum)
-                elif option == 'b5':
-                    scores = avg_weight ** (1/2 + avg_momentum / (1 + avg_momentum))
-                elif option == 'b6':
-                    scores = avg_weight ** (1 + avg_momentum / (1 + avg_momentum))
-                elif option == 'b7':
-                    scores = (avg_weight + 1) ** (1/2 + avg_momentum / (1 + avg_momentum))
-                elif option == 'b8':
-                    scores = (avg_weight + 1) ** (1 + avg_momentum / (1 + avg_momentum))
-                elif option == 'b9':
-                    scores = avg_weight ** (2 - avg_momentum / (1 + avg_momentum))
-                elif option == 'b10':
-                    mwm_duration = 10
-                    alpha = self.evolve_count / mwm_duration
-                    scores = (avg_weight ** alpha) * (torch.max(avg_weight, avg_momentum) ** (1 - alpha))
-                elif option == 'b11':
-                    mwm_duration = 10
-                    ind = -6 * (self.evolve_count - mwm_duration / 2)
-                    alpha = 1 / (1 + math.e**ind)
-                    scores = (avg_weight ** alpha) * (torch.max(avg_weight, avg_momentum) ** (1 - alpha))
-                elif option == 'b12':
-                    scores = avg_momentum  # G is passed in rather than M for b12, from trainer.py
-                elif option == 'b13':
-                    pass
-                elif option == 'b14':
-                    pass
-                else:
-                    raise ValueError(f'Invalid mwm option: {self.mwm_option}')
+
+            if option == 'b1':
+                scores = avg_momentum
+            elif option == 'b2':
+                scores = avg_weight + avg_momentum
+            elif option == 'b3':
+                scores = avg_weight * avg_momentum
+            elif option == 'b4':
+                scores = avg_weight * torch.max(avg_weight, avg_momentum)
+            elif option == 'b5':
+                scores = avg_weight ** (1/2 + avg_momentum / (1 + avg_momentum))
+            elif option == 'b6':
+                scores = avg_weight ** (1 + avg_momentum / (1 + avg_momentum))
+            elif option == 'b7':
+                scores = (avg_weight + 1) ** (1/2 + avg_momentum / (1 + avg_momentum))
+            elif option == 'b8':
+                scores = (avg_weight + 1) ** (1 + avg_momentum / (1 + avg_momentum))
+            elif option == 'b9':
+                scores = avg_weight ** (2 - avg_momentum / (1 + avg_momentum))
+            elif option == 'b10':
+                alpha = self.evolve_count / self.mwm_duration
+                alpha = min(alpha, 1.0)
+                scores = (avg_weight ** alpha) * (torch.max(avg_weight, avg_momentum) ** (1 - alpha))
+            elif option == 'b11':
+                ind = -6 * (self.evolve_count - self.mwm_duration / 2)
+                alpha = 1 / (1 + math.e**ind)
+                scores = (avg_weight ** alpha) * (torch.max(avg_weight, avg_momentum) ** (1 - alpha))
+            elif option == 'b12':
+                scores = avg_momentum  # G is passed in rather than M for b12, from trainer.py
+            elif option == 'b13':
+                pass
+            elif option == 'b14':
+                pass
+            elif option == 'linear_sum':
+                alpha = self.evolve_count / self.mwm_duration
+                alpha = min(alpha, 1.0)
+                scores = avg_weight * alpha + avg_momentum * (1 - alpha)
+            elif option == 'sigmoid_sum':
+                ind = -6 * (self.evolve_count - self.mwm_duration / 2)
+                alpha = 1 / (1 + math.e**ind)
+                scores = avg_weight * alpha + avg_momentum * (1 - alpha)
+            else:
+                raise ValueError(f'Invalid mwm option: {self.mwm_option}')
 
             scores.masked_fill_(~self.mask, torch.inf)
             _, indices = torch.topk(scores.flatten(), k=self.num_update, largest=False)
