@@ -11,7 +11,8 @@ from dataclasses import fields
 from trainer import train_single_model
 # from trainer_star import train_single_model
 from arg_parser import parse_args, Args
-from config import STORAGE_DIR
+# from config import STORAGE_DIR
+from config import CKPT_DIR
 
 
 def create_checkpoint_dir(args: Args) -> str:
@@ -34,7 +35,8 @@ def create_checkpoint_dir(args: Args) -> str:
         folder_name += f'_{args.tag}'
     
     # Create folder path
-    checkpoint_dir = Path(STORAGE_DIR) / 'checkpoints' / folder_name
+    # checkpoint_dir = Path(STORAGE_DIR) / 'checkpoints' / folder_name
+    checkpoint_dir = Path(CKPT_DIR) / 'checkpoints' / folder_name
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     
     return checkpoint_dir

@@ -41,6 +41,11 @@ class CHTConfig:
     glia_nonlinear: str
     glia_pooling_type: str
 
+    use_lora: bool
+    lora_hiddensize: int
+    lora_loss_alignment: bool
+    lora_activation: str
+
     # implemented later
     mlp_sparsity: float
     mwm_option: str
