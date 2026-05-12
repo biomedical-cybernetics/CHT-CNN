@@ -41,6 +41,11 @@ class CHTConfig:
     glia_nonlinear: str
     glia_pooling_type: str
 
+    use_lora: bool
+    lora_hiddensize: int
+    lora_loss_alignment: bool
+    lora_activation: str
+
     # implemented later
     mlp_sparsity: float
     mwm_option: str
@@ -230,6 +235,30 @@ class Conv2d_CHT(nn.Module):
             nn.init.kaiming_uniform_(self.glia_mlp[0].weight, a=math.sqrt(5))
             nn.init.kaiming_uniform_(self.glia_mlp[2].weight, a=math.sqrt(5))
 
+        # ===== Sum Modulation part =====
+        # args: use_lora, lora_hiddensize
+        self.use_lora = cht_config.use_lora
+        self.lora_hiddensize = cht_config.lora_hiddensize
+        self.lora_loss_alignment = cht_config.lora_loss_alignment
+        self.lora_activation = cht_config.lora_activation
+        if self.use_lora:
+            weight1 = torch.empty(self.lora_hiddensize, c_in, kernel_sz, kernel_sz)
+            torch.nn.init.kaiming_normal_(weight1, mode='fan_out', nonlinearity='relu')
+            self.lora_weight1 = nn.Parameter(weight1)  # [c_hidden, c_in, K, K]
+
+            weight2 = torch.empty(c_out, self.lora_hiddensize, 1, 1)
+            torch.nn.init.kaiming_normal_(weight2, mode='fan_out', nonlinearity='relu')
+            self.lora_weight2 = nn.Parameter(weight2)  # [c_out, c_hidden, 1, 1]
+
+            if self.lora_activation is not None:
+                if self.lora_activation == 'relu':
+                    self.lora_nonlinear = nn.ReLU()
+                elif self.lora_activation == 'sigmoid':
+                    self.lora_nonlinear = nn.Sigmoid()
+                elif self.lora_activation == 'silu':
+                    self.lora_nonlinear = nn.SiLU()
+                else:
+                    raise ValueError(f"Unknown lora activation type: {self.lora_activation}")
 
     def forward(self, x):
         masked_weight = self.weight * self.mask.view(self.c_out, self.c_in, 1, 1)
@@ -255,6 +284,16 @@ class Conv2d_CHT(nn.Module):
             glia_output = 2 * self.expert_nonlinear(glia_output)
             glia_output = glia_output.view(glia_output.size(0), glia_output.size(1), 1, 1)  # (B, C_out, 1, 1)
             out = out * glia_output
+
+        if self.use_lora:
+            lora_out = F.conv2d(x, self.lora_weight1, stride=self.stride, padding=self.padding)
+            if self.lora_activation is not None:
+                lora_out = self.lora_nonlinear(lora_out)
+            lora_out = F.conv2d(lora_out, self.lora_weight2, stride=1, padding=0)
+            if self.lora_loss_alignment:
+                diff = (out-lora_out).view(out.size(0), -1)
+                self.aloss = torch.norm(diff, p='fro', dim=1).mean() / diff.size(1)
+            out = out + lora_out
         return out
 
     # def forward(self, x):

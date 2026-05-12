@@ -36,6 +36,12 @@ class Args:
     glia_nonlinear: str
     glia_pooling_type: str
 
+    use_lora: bool
+    lora_hiddensize: int
+    lora_loss_alignment: bool
+    lora_align_loss_weight: float
+    lora_activation: str
+
     # Optimizer behavior when masks change
     # '' (default): keep optimizer as-is
     # 'reset': re-create optimizer when masks change
@@ -239,6 +245,35 @@ def create_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="Pooling type for glia input: None, 'avg', or 'max'"
+    )
+
+    sparsity_group.add_argument(
+        '--use_lora',
+        action='store_true',
+        help='Enable lora sum contextual modulation'
+    )
+    sparsity_group.add_argument(
+        '--lora_activation',
+        type=str,
+        default=None,
+        help='Nonlinearity type used in lora branch'
+    )
+    sparsity_group.add_argument(
+        '--lora_hiddensize',
+        type=int,
+        default=0,
+        help='Hidden size for lora sum MLP'
+    )
+    sparsity_group.add_argument(
+        '--lora_loss_alignment',
+        action='store_true',
+        help='Enable loss alignment for lora sum contextual modulation'
+    )
+    sparsity_group.add_argument(
+        '--lora_align_loss_weight',
+        type=float,
+        default=0.0,
+        help='Weight for loss alignment in lora sum contextual modulation'
     )
 
     # Task parameters

@@ -706,7 +706,12 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 # Standard precision training
                 output = model(data)
                 loss = criterion(output, target)
-                loss.backward()
+                if args.use_lora and args.lora_loss_alignment:
+                    alignment_loss = get_alignment_loss(model)
+                    new_loss = loss + args.lora_align_loss_weight * alignment_loss
+                    new_loss.backward()
+                else:
+                    loss.backward()
                 if args.mask_grad:
                     apply_conv2d_cht_grad_mask(model)
                 model.call_mlp_scheduler()  # sparse MLP
@@ -1066,3 +1071,12 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
             'test_acc_history': model_best_loss.test_acc_history
         }
     }
+
+def get_alignment_loss(model):
+    aloss_total = torch.tensor(0.0, device=next(model.parameters()).device)
+
+    for m in model.modules():
+        if isinstance(m, Conv2d_CHT) and hasattr(m, 'aloss'):
+            aloss_total += m.aloss
+
+    return aloss_total
