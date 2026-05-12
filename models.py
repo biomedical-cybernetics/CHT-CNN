@@ -295,10 +295,10 @@ class VGG16_CIFAR_BN(BaseCHTModel):
         self.classifier = nn.Sequential(
             nn.Linear(512 * 1 * 1, 512),
             nn.ReLU(inplace=True),
-            nn.Dropout(p=cht_config.dropout),
+            nn.Dropout(0.5),
             nn.Linear(512, 512),
             nn.ReLU(inplace=True),
-            nn.Dropout(p=cht_config.dropout),
+            nn.Dropout(0.5),
         )
         self.last_layer = nn.Linear(512, num_classes)
 
@@ -382,14 +382,14 @@ class ResNetBottleneck(nn.Module):
         base_channels = out_channels // expansion
         width = base_channels
 
-        thin_cht_config = deepcopy(cht_config)
-        thin_cht_config.zone_sz = cht_config.zone_sz * 8
+        # thin_cht_config = deepcopy(cht_config)
+        # thin_cht_config.zone_sz = cht_config.zone_sz * 8
         
-        self.conv1 = Conv2d_CHT(in_channels, width, 1, thin_cht_config)
+        self.conv1 = Conv2d_CHT(in_channels, width, 1, cht_config)
         self.bn1 = nn.BatchNorm2d(width)
         self.conv2 = Conv2d_CHT(width, width, 3, cht_config, stride=stride, padding=1)
         self.bn2 = nn.BatchNorm2d(width)
-        self.conv3 = Conv2d_CHT(width, out_channels, 1, thin_cht_config)
+        self.conv3 = Conv2d_CHT(width, out_channels, 1, cht_config)
         self.bn3 = nn.BatchNorm2d(out_channels)
         self.relu = nn.ReLU(inplace=True)
         self.downsample = downsample

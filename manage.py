@@ -7,7 +7,9 @@ Using Fire library to provide CLI interface, supporting clean, display and colle
 import sys
 import shutil
 import json
+import math
 import re
+import statistics
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -278,6 +280,39 @@ def format_float(value, precision=3):
     return f"{value:.{precision}f}"
 
 
+def format_acc_pm_se(acc, se):
+    """Format average acc and standard error as acc±se with two decimals."""
+    if acc is None or se is None:
+        return 'N/A'
+    return f'{acc:.2f}±{se:.2f}'
+
+
+def _aae_mean_and_se_from_history_lists(history_lists, max_epochs=None):
+    """
+    AAE: for each run, mean of that run's accuracy series (sum / len).
+    If max_epochs is set, only the first max_epochs entries of each series are used.
+    Report grand mean and SE across runs (same pstdev/sqrt(n) convention as experiments.py).
+    """
+    if not history_lists:
+        return None, None
+    per_run_means = []
+    for hist in history_lists:
+        if not hist:
+            continue
+        if max_epochs is not None:
+            hist = hist[:max_epochs]
+        if not hist:
+            continue
+        per_run_means.append(sum(hist) / len(hist))
+    if not per_run_means:
+        return None, None
+    avg = sum(per_run_means) / len(per_run_means)
+    if len(per_run_means) == 1:
+        return avg, 0.0
+    se = statistics.pstdev(per_run_means) / math.sqrt(len(per_run_means))
+    return avg, se
+
+
 def print_table(checkpoints_data):
     """Print checkpoint data in a formatted table"""
     if not checkpoints_data:
@@ -289,11 +324,12 @@ def print_table(checkpoints_data):
         'Checkpoint',
         'Tag',
         'Acc±SE',
-        'Ep',
+        'AAE-valid',
+        'AAE-100',
     ]
 
     # Fixed column widths to ensure table fits (Acc±SE column fits e.g. 0.950±0.012)
-    col_widths = [30, 30, 18, 6]
+    col_widths = [30, 30, 18, 14, 14]
     
     # Print header
     header_line = " | ".join(f"{header:<{width}}" for header, width in zip(headers, col_widths))
@@ -312,7 +348,8 @@ def print_table(checkpoints_data):
             checkpoint_name,
             str(data['tag']),
             acc_se,
-            str(data['acc_best_epoch']),
+            str(data['aae_valid_pm_se']),
+            str(data['aae_100_pm_se']),
         ]
         row_line = " | ".join(f"{cell:<{width}}" for cell, width in zip(row, col_widths))
         print(row_line)
@@ -375,12 +412,18 @@ def table(timestamp=None, summary=False):
         else:
             tag = 'N/A'
 
+        histories = summary_data.get('training_histories') or {}
+        val_hist = histories.get('val_acc_history') or []
+        aae_va_m, aae_va_se = _aae_mean_and_se_from_history_lists(val_hist)
+        aae_100_m, aae_100_se = _aae_mean_and_se_from_history_lists(val_hist, max_epochs=100)
+
         checkpoint_data = {
             'name': folder_name,
             'tag': tag,
             'acc_avg_test_acc': format_float(acc_based.get('average_test_acc'), 2),
             'acc_std_error': format_float(acc_based.get('test_acc_standard_error'), 2),
-            'acc_best_epoch': format_float(acc_based.get('average_best_epoch'), 1)
+            'aae_valid_pm_se': format_acc_pm_se(aae_va_m, aae_va_se),
+            'aae_100_pm_se': format_acc_pm_se(aae_100_m, aae_100_se),
         }
         
         checkpoints_data.append(checkpoint_data)

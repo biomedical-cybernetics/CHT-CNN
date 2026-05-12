@@ -53,8 +53,72 @@ RESNET18_TINY_BASE = {
 }
 
 # ------ ResNet-50 ------
+RESNET50_CIFAR10_BASE = {
+    'model_type': 'ResNet50',
+    'dataset': 'CIFAR10',
+    'num_epochs': 200,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
+RESNET50_CIFAR100_BASE = {
+    'model_type': 'ResNet50',
+    'dataset': 'CIFAR100',
+    'num_epochs': 300,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
+RESNET50_TINY_BASE = {
+    'model_type': 'ResNet50',
+    'dataset': 'TINY',
+    'num_epochs': 200,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
 
 # ------ VGG-16 ------
+VGG16_CIFAR10_BASE = {
+    'model_type': 'VGG16_CIFAR_BN',
+    'dataset': 'CIFAR10',
+    'num_epochs': 200,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
+VGG16_CIFAR100_BASE = {
+    'model_type': 'VGG16_CIFAR_BN',
+    'dataset': 'CIFAR100',
+    'num_epochs': 300,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
+VGG16_TINY_BASE = {
+    'model_type': 'VGG16_CIFAR_BN',
+    'dataset': 'TINY',
+    'num_epochs': 200,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
 
 # ------
 
@@ -149,30 +213,78 @@ PRESET_CONFIGS = {
         **RESNET18_CIFAR10_BASE,
         **CHTss_BASE,
     },
-
     'res18-cifar10-set': {
         **RESNET18_CIFAR10_BASE,
         **SET_BASE,
     },
-
     'res18-cifar100-chtss': {
         **RESNET18_CIFAR100_BASE,
         **CHTss_BASE,
     },
-
     'res18-cifar100-set': {
         **RESNET18_CIFAR100_BASE,
         **SET_BASE,
     },
-
     'res18-tiny-chtss': {
         **RESNET18_TINY_BASE,
         **CHTss_BASE,
     },
+    'res18-tiny-set': {
+        **RESNET18_TINY_BASE,
+        **SET_BASE,
+    },
 
     # ------ ResNet-50 ------
+    'res50-cifar10-chtss': {
+        **RESNET50_CIFAR10_BASE,
+        **CHTss_BASE,
+    },
+    'res50-cifar10-set': {
+        **RESNET50_CIFAR10_BASE,
+        **SET_BASE,
+    },
+    'res50-cifar100-chtss': {
+        **RESNET50_CIFAR100_BASE,
+        **CHTss_BASE,
+    },
+    'res50-cifar100-set': {
+        **RESNET50_CIFAR100_BASE,
+        **SET_BASE,
+    },
+    'res50-tiny-chtss': {
+        **RESNET50_TINY_BASE,
+        **CHTss_BASE,
+    },
+    'res50-tiny-set': {
+        **RESNET50_TINY_BASE,
+        **SET_BASE,
+    },
 
     # ------ VGG-16 ------
+    'vgg16-cifar10-chtss': {
+        **VGG16_CIFAR10_BASE,
+        **CHTss_BASE,
+    },
+    'vgg16-cifar10-set': {
+        **VGG16_CIFAR10_BASE,
+        **SET_BASE,
+    },
+    'vgg16-cifar100-chtss': {
+        **VGG16_CIFAR100_BASE,
+        **CHTss_BASE,
+    },
+    'vgg16-cifar100-set': {
+        **VGG16_CIFAR100_BASE,
+        **SET_BASE,
+    },
+    'vgg16-tiny-chtss': {
+        **VGG16_TINY_BASE,
+        **CHTss_BASE,
+    },
+    'vgg16-tiny-set': {
+        **VGG16_TINY_BASE,
+        **SET_BASE,
+    },
 
     # ------
 
