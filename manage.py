@@ -16,7 +16,9 @@ from typing import Optional
 import fire
 import torch
 import matplotlib.pyplot as plt
-from config import STORAGE_DIR
+# from config import STORAGE_DIR
+from config import CKPT_DIR
+STORAGE_DIR = CKPT_DIR
 
 
 def parse_timestamp(timestamp_str):
