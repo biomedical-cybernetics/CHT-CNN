@@ -35,7 +35,7 @@ class Args:
     glia_hiddensize: int
     glia_nonlinear: str
     glia_pooling_type: str
-    glia_learning_rate: float | None = None
+    
 
     use_lora: bool
     lora_hiddensize: int
@@ -74,6 +74,7 @@ class Args:
     regrow_zero: bool  # Whether to zero regrown links outside last removed set
 
     distributed: bool
+    glia_learning_rate: float | None = None
     
     
     @classmethod
