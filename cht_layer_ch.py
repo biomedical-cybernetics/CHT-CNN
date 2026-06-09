@@ -281,6 +281,7 @@ class Conv2d_CHT(nn.Module):
                 # glia_input = x.view(x.size(0), x.size(1), -1)  # (B, C, H*W)
                 # glia_input = self.glia_mlp_0(glia_input).squeeze(-1)  # (B, C_out)
             else:
+                # pass
                 glia_input = self.glia_pooling(x).view(x.size(0), -1)  # (B, C_out)
             glia_output = self.glia_mlp(glia_input) # (B, glia_output_size)
             glia_output = 2 * self.expert_nonlinear(glia_output)

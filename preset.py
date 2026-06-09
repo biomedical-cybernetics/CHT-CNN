@@ -158,6 +158,24 @@ RESNET18_IMAGENET_BASE = {
     'weight_decay': 5e-4,
 }
 
+RESNET50_IMAGENET_BASE = {
+    'model_type': 'ResNet50',
+    'dataset': 'IMAGENET',
+    'num_epochs': 100,
+    'batch_size': 128,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+}
+
+VGG16_IMAGENET_BASE = {
+    'model_type': 'VGG16_CIFAR_BN',
+    'dataset': 'IMAGENET',
+    'num_epochs': 100,
+    'batch_size': 256,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+}
+
 # ------ Methods ------
 
 DENSE_BASE = {
@@ -319,6 +337,14 @@ PRESET_CONFIGS = {
 
     'res18-imagenet-chtss': {
         **RESNET18_IMAGENET_BASE,
+        **CHTss_BASE,
+    },
+    'res50-imagenet-chtss': {
+        **RESNET50_IMAGENET_BASE,
+        **CHTss_BASE,
+    },
+    'vgg16-imagenet-chtss': {
+        **VGG16_IMAGENET_BASE,
         **CHTss_BASE,
     },
 }

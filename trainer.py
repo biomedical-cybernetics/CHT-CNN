@@ -18,7 +18,6 @@ from datetime import datetime
 from tqdm import tqdm
 from copy import deepcopy
 from pathlib import Path
-
 from muon import SingleDeviceMuon
 
 import models
@@ -858,15 +857,15 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
             if (args.distributed and process_id == 0) or (not args.distributed and checkpoint):
                 checkpoint_filename = f'{checkpoint}/process{process_id}-best-acc.pth'
                 if args.optimizer == 'muon':
-                    save_checkpoint_for_training(model, optimizers[0], epoch, val_accuracy, avg_val_loss,
+                    save_checkpoint_for_training(raw_model, optimizers[0], epoch, val_accuracy, avg_val_loss,
                                                 args, checkpoint_filename, scaler)
                 else:
-                    save_checkpoint_for_training(model, optimizer, epoch, val_accuracy, avg_val_loss,
+                    save_checkpoint_for_training(raw_model, optimizer, epoch, val_accuracy, avg_val_loss,
                                                 args, checkpoint_filename, scaler)
                 if process_id == 0:
                     print(f'New best model (by accuracy) saved! Validation accuracy: {val_accuracy:.2f}% at epoch {best_epoch_acc}')
             best_val_acc = val_accuracy
-            best_model_state_acc = deepcopy(model.state_dict())
+            best_model_state_acc = deepcopy(raw_model.state_dict())
         
         # Track best model by loss
         if avg_val_loss < best_val_loss:
@@ -878,7 +877,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 if process_id == 0:
                     print(f'New best model (by loss) saved! Validation loss: {avg_val_loss:.4f} at epoch {best_epoch_loss}')
             best_val_loss = avg_val_loss
-            best_model_state_loss = deepcopy(model.state_dict())
+            best_model_state_loss = deepcopy(raw_model.state_dict())
         
         # --- Test phase ---
         model.eval()
@@ -975,10 +974,10 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
     if (args.distributed and process_id == 0) or (not args.distributed and checkpoint):
         checkpoint_filename = f'{checkpoint}/process{process_id}-last-{val_accuracy:.2f}.pth'
         if args.optimizer == 'muon':
-            save_checkpoint_for_training(model, optimizers[0], num_epochs-1, val_accuracy, avg_val_loss,
+            save_checkpoint_for_training(raw_model, optimizers[0], num_epochs-1, val_accuracy, avg_val_loss,
                                          args, checkpoint_filename, scaler)
         else:
-            save_checkpoint_for_training(model, optimizer, num_epochs-1, val_accuracy, avg_val_loss,
+            save_checkpoint_for_training(raw_model, optimizer, num_epochs-1, val_accuracy, avg_val_loss,
                                          args, checkpoint_filename, scaler)
         
     # Load best model for testing
