@@ -503,12 +503,16 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
 
     if glia_learning_rate is not None:
         named_params = list(model.named_parameters())
-        glia_param_names = {n for n, p in named_params if 'glia_mlp' in n}
+        glia_param_names = {n for n, p in named_params if 'glia_mlp' in n or 'expert_nonlinear' in n}
         glia_params = [p for n, p in named_params if n in glia_param_names]
         non_glia_params = [p for n, p in named_params if n not in glia_param_names]
+        print(f'[DEBUG][MixLR] glia_learning_rate={glia_learning_rate}, global_lr={learning_rate}')
+        print(f'[DEBUG][MixLR] GLIA params ({len(glia_params)}): {[n for n in glia_param_names]}')
+        print(f'[DEBUG][MixLR] Non-GLIA params count: {len(non_glia_params)}')
     else:
         glia_params = None
         non_glia_params = None
+        print(f'[DEBUG][MixLR] glia_learning_rate=None, using global lr={learning_rate} for all params')
 
     if args.optimizer == 'sgd':
         if glia_learning_rate is not None:
