@@ -6,9 +6,12 @@ This script manages preset configurations for training experiments, simplifying 
 Users only need to specify preset name and a few variable parameters to run experiments.
 Additional parameters can be overridden using --override 11flag.
 """
-
+import tempfile
+tempfile.tempdir = "./tmp"
 import argparse
+import os
 import sys
+import signal
 import subprocess
 from typing import Dict, Any
 from dataclasses import fields
@@ -150,7 +153,7 @@ RESNET18_IMAGENET_BASE = {
     'model_type': 'ResNet18',
     'dataset': 'IMAGENET',
     'num_epochs': 100,
-    'batch_size': 128,
+    'batch_size': 256,
     'learning_rate': 0.1,
     'weight_decay': 5e-4,
 }
@@ -453,7 +456,12 @@ def build_command_args(preset_config: Dict[str, Any], gpus: str, tag: str) -> li
     Returns:
         Command line arguments list
     """
-    args = ['python', 'experiments.py']
+    is_distributed = preset_config.get('distributed', False)
+    
+    if is_distributed and gpus:
+        args = ['torchrun', f'--nproc_per_node={len(gpus)}', 'experiments.py']
+    else:
+        args = ['python', 'experiments.py']
     
     # Add parameters from preset configuration
     for key, value in preset_config.items():
@@ -465,7 +473,7 @@ def build_command_args(preset_config: Dict[str, Any], gpus: str, tag: str) -> li
             args.append(str(value))
     
     # Add GPU and tag parameters
-    if gpus:
+    if gpus and not is_distributed:
         args.extend(['--gpus', gpus])
     if tag:
         args.extend(['--tag', tag])
@@ -579,7 +587,25 @@ def main():
         print(f'Starting experiment with preset "{args.preset}"...')
         print('=' * 60)
         
-        result = subprocess.run(command_args, check=True)
+        is_distributed = preset_config.get('distributed', False)
+        gpu_list = ','.join(args.gpus) if args.gpus else ''
+        env = {**os.environ, 'CUDA_VISIBLE_DEVICES': gpu_list} if is_distributed and args.gpus else None
+        # result = subprocess.run(command_args, check=True, env=env)
+        process = subprocess.Popen(
+            command_args,
+            env=env,
+            preexec_fn=os.setsid   # ⭐ 创建新的进程组（核心！）
+        )
+
+        try:
+            process.wait()
+        except KeyboardInterrupt:
+            print("Ctrl+C detected, killing all subprocesses...")
+            
+            # ⭐ 杀整个进程组（包括 train.py + DDP 子进程）
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+            
+            process.wait()
         
         print('=' * 60)
         print('Experiment completed!')

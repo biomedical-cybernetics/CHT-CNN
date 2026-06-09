@@ -218,7 +218,8 @@ class Conv2d_CHT(nn.Module):
             self.glia_pooling_type = cht_config.glia_pooling_type
 
             if self.glia_pooling_type is None:
-                self.glia_flag = True
+                pass
+                # self.glia_flag = True
             else:
                 if self.glia_pooling_type == 'avg':
                     self.glia_pooling = nn.AdaptiveAvgPool2d((1, 1))
@@ -270,14 +271,15 @@ class Conv2d_CHT(nn.Module):
         # ===== Contextual Modulation =====
         if self.use_glia:
             if self.glia_pooling_type is None:
-                self.glia_input_size_0 = x.size(2) * x.size(3)  # H*W
-                self.glia_output_size_0 = 1
-                if self.glia_flag:
-                    self.glia_flag = False
-                    self.glia_mlp_0 = nn.Linear(self.glia_input_size_0, self.glia_output_size_0).to(x.device)
-                    nn.init.kaiming_uniform_(self.glia_mlp_0.weight, a=math.sqrt(5))
-                glia_input = x.view(x.size(0), x.size(1), -1)  # (B, C, H*W)
-                glia_input = self.glia_mlp_0(glia_input).squeeze(-1)  # (B, C_out)
+                pass
+                # self.glia_input_size_0 = x.size(2) * x.size(3)  # H*W
+                # self.glia_output_size_0 = 1
+                # if self.glia_flag:
+                #     self.glia_flag = False
+                #     self.glia_mlp_0 = nn.Linear(self.glia_input_size_0, self.glia_output_size_0).to(x.device)
+                #     nn.init.kaiming_uniform_(self.glia_mlp_0.weight, a=math.sqrt(5))
+                # glia_input = x.view(x.size(0), x.size(1), -1)  # (B, C, H*W)
+                # glia_input = self.glia_mlp_0(glia_input).squeeze(-1)  # (B, C_out)
             else:
                 glia_input = self.glia_pooling(x).view(x.size(0), -1)  # (B, C_out)
             glia_output = self.glia_mlp(glia_input) # (B, glia_output_size)

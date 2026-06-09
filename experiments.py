@@ -1,6 +1,8 @@
 import multiprocessing as mp
 from multiprocessing import Pool
 import numpy as np
+import torch
+import torch.distributed as dist
 import os
 import json
 import traceback
@@ -418,6 +420,43 @@ def run_experiment(args: Args):
 def main():
     # Parse command line arguments
     args = parse_args()
+    if args.distributed:
+        local_rank = int(os.environ['LOCAL_RANK'])
+        torch.cuda.set_device(local_rank)
+        dist.init_process_group(backend='nccl')
+        checkpoint_dir = create_checkpoint_dir(args) if local_rank == 0 else None
+        result_dict = train_single_model(args, process_id=local_rank, checkpoint_path=checkpoint_dir)
+        if local_rank == 0:
+            results = [{
+                'process_id': 0,
+                'acc_based': result_dict['acc_based'],
+                'loss_based': result_dict['loss_based']
+            }]
+            summary_stats = {
+                'acc_based': {
+                    'avg_test_acc': result_dict['acc_based']['test_accuracy'],
+                    'avg_test_acc_se': 0.0,
+                    'avg_best_val_acc': result_dict['acc_based']['best_val_accuracy'],
+                    'avg_best_epoch': result_dict['acc_based']['best_epoch'],
+                    'avg_best_epoch_se': 0.0,
+                },
+                'loss_based': {
+                    'avg_test_acc': result_dict['loss_based']['test_accuracy'],
+                    'avg_test_acc_se': 0.0,
+                    'avg_best_val_acc': result_dict['loss_based']['best_val_accuracy'],
+                    'avg_best_epoch': result_dict['loss_based']['best_epoch'],
+                    'avg_best_epoch_se': 0.0,
+                }
+            }
+            generate_summary_files(args, results, summary_stats, checkpoint_dir)
+            old_dir = Path(checkpoint_dir)
+            new_dir = old_dir.parent / f"{old_dir.name}_({result_dict['acc_based']['test_accuracy']:.2f})"
+            try:
+                old_dir.rename(new_dir)
+            except Exception:
+                pass
+        dist.destroy_process_group()
+        return
     
     # Set multiprocessing start method only for multi-process experiments
     if args.num_processes > 1:

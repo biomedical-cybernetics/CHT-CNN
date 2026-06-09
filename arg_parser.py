@@ -35,6 +35,7 @@ class Args:
     glia_hiddensize: int
     glia_nonlinear: str
     glia_pooling_type: str
+    glia_learning_rate: float | None = None
 
     use_lora: bool
     lora_hiddensize: int
@@ -71,6 +72,8 @@ class Args:
     # Mixed Precision Training parameters
     use_amp: bool  # Whether to use Automatic Mixed Precision training
     regrow_zero: bool  # Whether to zero regrown links outside last removed set
+
+    distributed: bool
     
     
     @classmethod
@@ -246,6 +249,12 @@ def create_parser() -> argparse.ArgumentParser:
         default=None,
         help="Pooling type for glia input: None, 'avg', or 'max'"
     )
+    sparsity_group.add_argument(
+        '--glia_learning_rate',
+        type=float,
+        default=None,
+        help='Separate learning rate for GLIA module. If None, uses global learning_rate'
+    )
 
     sparsity_group.add_argument(
         '--use_lora',
@@ -359,6 +368,12 @@ def create_parser() -> argparse.ArgumentParser:
         type=str, 
         default='',
         help='GPU devices string like "0123" for available GPUs, default to all GPUs'
+    )
+
+    experiment_group.add_argument(
+        '--distributed',
+        action='store_true',
+        help='Enable DistributedDataParallel (DDP) training via torchrun'
     )
 
     

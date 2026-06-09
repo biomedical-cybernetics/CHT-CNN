@@ -8,6 +8,9 @@ from torch.optim.lr_scheduler import MultiStepLR, CosineAnnealingLR, SequentialL
 from torch.utils.data import DataLoader, random_split
 from torchvision import datasets, transforms
 from torch.amp import autocast, GradScaler
+import torch.distributed as dist
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils.data.distributed import DistributedSampler
 import numpy as np
 import random
 import sys
@@ -270,7 +273,7 @@ def load_checkpoint(checkpoint_path):  # TODO: fix this func for unshared masks
     return model, model_config, model_attributes
 
 
-def load_data(dataset_name, batch_size, seed, process_id=0):    
+def load_data(dataset_name, batch_size, seed, process_id=0, distributed=False, world_size=1):    
     data_dir = Path(STORAGE_DIR) / 'data'
     if dataset_name.upper() == 'MNIST':
         train_transform = transforms.Compose([
@@ -379,7 +382,7 @@ def load_data(dataset_name, batch_size, seed, process_id=0):
         train_transform = transforms.Compose([
             transforms.RandomResizedCrop(224),
             transforms.RandomHorizontalFlip(),
-            transforms.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.4),
+            # transforms.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.4),
             transforms.ToTensor(),
             transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
         ])
@@ -445,16 +448,30 @@ def load_data(dataset_name, batch_size, seed, process_id=0):
     val_dataset = DatasetWrapper(val_dataset, transform=test_transform)
         
     # Create data loaders
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+    # train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=16)
+    # val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=16)
+    # test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=16)
+    train_sampler = DistributedSampler(
+        train_dataset, num_replicas=world_size, rank=process_id
+    ) if distributed else None
+    if distributed:
+        n_workers = 16
+    else:
+        n_workers = 0  # Set to 0 for debugging to avoid multiprocessing issues
+    train_loader = DataLoader(
+        train_dataset, batch_size=batch_size,
+        sampler=train_sampler, shuffle=(train_sampler is None),
+        num_workers=n_workers
+    )
+    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
         
     # # Create data loaders
     # train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
     # val_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
     # test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
     
-    return train_loader, val_loader, test_loader
+    return train_loader, val_loader, test_loader, train_sampler
 
 
 def apply_conv2d_cht_grad_mask(model):
@@ -466,8 +483,9 @@ def apply_conv2d_cht_grad_mask(model):
             module.weight.grad.mul_(module.mask.unsqueeze(-1).unsqueeze(-1))
 
 
-def train_model(model, train_loader, val_loader, test_loader, num_epochs, learning_rate, 
-                args: Args, device, process_id=0, checkpoint=None):
+def train_model(model, train_loader, val_loader, test_loader, num_epochs, learning_rate,
+                args: Args, device, process_id=0, checkpoint=None, train_sampler=None,
+                glia_learning_rate=None):
     
     # Initialize Mixed Precision Training
     scaler = None
@@ -477,33 +495,74 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
             print('[INFO] Using Mixed Precision Training (AMP)')
     
     criterion = nn.CrossEntropyLoss()
+
+    raw_model = model.module if isinstance(model, DDP) else model
     # optimizer = None
     # scheduler = None
     # optimizers = None
     # schedulers = None
 
+    if glia_learning_rate is not None:
+        named_params = list(model.named_parameters())
+        glia_param_names = {n for n, p in named_params if 'glia_mlp' in n}
+        glia_params = [p for n, p in named_params if n in glia_param_names]
+        non_glia_params = [p for n, p in named_params if n not in glia_param_names]
+    else:
+        glia_params = None
+        non_glia_params = None
+
     if args.optimizer == 'sgd':
-        optimizer = optim.SGD(model.parameters(), lr=learning_rate, momentum=0.9, weight_decay=args.weight_decay, nesterov=True)
+        if glia_learning_rate is not None:
+            optimizer = optim.SGD([
+                {'params': non_glia_params},
+                {'params': glia_params, 'lr': glia_learning_rate},
+            ], lr=learning_rate, momentum=0.9, weight_decay=args.weight_decay, nesterov=True)
+        else:
+            optimizer = optim.SGD(model.parameters(), lr=learning_rate, momentum=0.9, weight_decay=args.weight_decay, nesterov=True)
     elif args.optimizer == 'normsgd':
-        optimizer = NormSGD(
-            model.parameters(),
-            lr=learning_rate,
-            momentum=0.9,
-            weight_decay=args.weight_decay,
-            nesterov=True,
-            beta2=0.99,
-            eps=1e-8,
-        )
+        if glia_learning_rate is not None:
+            optimizer = NormSGD(
+                [{'params': non_glia_params},
+                 {'params': glia_params, 'lr': glia_learning_rate}],
+                lr=learning_rate,
+                momentum=0.9,
+                weight_decay=args.weight_decay,
+                nesterov=True,
+                beta2=0.99,
+                eps=1e-8,
+            )
+        else:
+            optimizer = NormSGD(
+                model.parameters(),
+                lr=learning_rate,
+                momentum=0.9,
+                weight_decay=args.weight_decay,
+                nesterov=True,
+                beta2=0.99,
+                eps=1e-8,
+            )
     elif args.optimizer == 'adamw':
-        optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=args.weight_decay)
+        if glia_learning_rate is not None:
+            optimizer = optim.AdamW([
+                {'params': non_glia_params},
+                {'params': glia_params, 'lr': glia_learning_rate},
+            ], lr=learning_rate, weight_decay=args.weight_decay)
+        else:
+            optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=args.weight_decay)
     elif args.optimizer == 'muon':
         params = [p for p in model.parameters() if p.requires_grad]
         muon_params = [p for p in params if p.dim() == 4]
         sgd_params = [p for p in params if p.dim() != 4]
 
+        if glia_learning_rate is not None:
+            glia_set = set(id(p) for p in glia_params)
+            muon_sgd_params = [p for p in sgd_params if id(p) not in glia_set]
+        else:
+            muon_sgd_params = sgd_params
+
         assert muon_params
         print(f'[DEBUG] Found {len(muon_params)} muon parameters')
-        print(f'[DEBUG] Found {len(sgd_params)} sgd parameters')
+        print(f'[DEBUG] Found {len(muon_sgd_params)} muon sgd parameters')
 
         optimizers = []
         if muon_params:
@@ -515,10 +574,20 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                     weight_decay=args.weight_decay,
                 )
             )
-        if sgd_params:
+        if glia_learning_rate is not None and glia_params:
             optimizers.append(
                 optim.SGD(
-                    sgd_params,
+                    glia_params,
+                    lr=glia_learning_rate,
+                    momentum=0.9,
+                    weight_decay=5e-4,
+                    nesterov=True,
+                )
+            )
+        if muon_sgd_params:
+            optimizers.append(
+                optim.SGD(
+                    muon_sgd_params,
                     lr=0.1,
                     momentum=0.9,
                     weight_decay=5e-4,
@@ -653,7 +722,8 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
             start_epoch = 0
     
     for epoch in range(start_epoch, num_epochs):
-
+        if train_sampler is not None:
+            train_sampler.set_epoch(epoch)
         # --- Training phase ---
 
         model.train()
@@ -695,7 +765,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 scaler.scale(loss).backward()
                 if args.mask_grad:
                     apply_conv2d_cht_grad_mask(model)
-                model.call_mlp_scheduler()  # sparse MLP
+                raw_model.call_mlp_scheduler()  # sparse MLP
                 if args.optimizer == 'muon':
                     for opt in optimizers:
                         scaler.step(opt)
@@ -714,14 +784,14 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                     loss.backward()
                 if args.mask_grad:
                     apply_conv2d_cht_grad_mask(model)
-                model.call_mlp_scheduler()  # sparse MLP
+                raw_model.call_mlp_scheduler()  # sparse MLP
                 if args.optimizer == 'muon':
                     for opt in optimizers:
                         opt.step()
                 else:
                     optimizer.step()
             
-            model.mlp_wrapped_step()  # sparse MLP
+            raw_model.mlp_wrapped_step()  # sparse MLP
             
             running_loss += loss.item()
             
@@ -785,7 +855,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
         # Track best model by accuracy
         if val_accuracy > best_val_acc:
             best_epoch_acc = epoch + 1
-            if checkpoint:
+            if (args.distributed and process_id == 0) or (not args.distributed and checkpoint):
                 checkpoint_filename = f'{checkpoint}/process{process_id}-best-acc.pth'
                 if args.optimizer == 'muon':
                     save_checkpoint_for_training(model, optimizers[0], epoch, val_accuracy, avg_val_loss,
@@ -801,7 +871,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
         # Track best model by loss
         if avg_val_loss < best_val_loss:
             best_epoch_loss = epoch + 1
-            if checkpoint:
+            if (args.distributed and process_id == 0) or (not args.distributed and checkpoint):
                 checkpoint_filename = f'{checkpoint}/process{process_id}-best-loss.pth'
                 # save_checkpoint(model, optimizer, epoch, val_accuracy, avg_val_loss,
                 #               args, checkpoint_filename)
@@ -843,7 +913,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
         # --- Evolution ---
         evolve_es = args.evolve_es > 0 and epoch >= args.num_epochs * args.evolve_es
 
-        if model.cht_config.link_update_ratio != 0. and not evolve_es:
+        if raw_model.cht_config.link_update_ratio != 0. and not evolve_es:
             with torch.no_grad():
                 if process_id == 0:
                     print('\nEvolving...')
@@ -863,11 +933,11 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 
                 # remove - perc - regrow loop
                 if args.percolation:
-                    model.remove(weight_momentum_by_param)
-                    model.percolate(verbose=(process_id == 0))
-                    num_active, num_all = model.regrow()
+                    raw_model.remove(weight_momentum_by_param)
+                    raw_model.percolate(verbose=(process_id == 0))
+                    num_active, num_all = raw_model.regrow()
                 else:
-                    num_active, num_all = model.evolve(weight_momentum_by_param)
+                    num_active, num_all = raw_model.evolve(weight_momentum_by_param)
 
                 # # remove - regrow - perc - regrow loop
                 # model.remove()
@@ -887,11 +957,11 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
 
                 if target_optimizer is not None:
                     if args.optimizer_behavior == 'reset':
-                        reset_momentum(target_optimizer, [w for w, _ in model.get_weight_mask_list()])
+                        reset_momentum(target_optimizer, [w for w, _ in raw_model.get_weight_mask_list()])
                         if process_id == 0:
                             print('[INFO] Reset momentum')
                     elif args.optimizer_behavior == 'mask':
-                        mask_momentum(target_optimizer, model.get_weight_mask_list())
+                        mask_momentum(target_optimizer, raw_model.get_weight_mask_list())
                         if process_id == 0:
                             print('[INFO] Mask momentum')
                 
@@ -902,7 +972,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 
     
     # Save last epoch model
-    if checkpoint:
+    if (args.distributed and process_id == 0) or (not args.distributed and checkpoint):
         checkpoint_filename = f'{checkpoint}/process{process_id}-last-{val_accuracy:.2f}.pth'
         if args.optimizer == 'muon':
             save_checkpoint_for_training(model, optimizers[0], num_epochs-1, val_accuracy, avg_val_loss,
@@ -912,9 +982,9 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                                          args, checkpoint_filename, scaler)
         
     # Load best model for testing
-    model_best_acc = deepcopy(model)
+    model_best_acc = deepcopy(raw_model)
     model_best_acc.load_state_dict(best_model_state_acc)
-    model_best_loss = deepcopy(model)
+    model_best_loss = deepcopy(raw_model)
     model_best_loss.load_state_dict(best_model_state_loss)
 
     model_best_acc.best_val_accuracy = best_val_acc
@@ -987,7 +1057,8 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
         print(f'[Process {process_id}] Using CPU')
         device = torch.device('cpu')
     
-    seed = args.seed + process_id  # Use different seed for each process
+    # seed = args.seed + process_id  # Use different seed for each process
+    seed = args.seed if args.distributed else args.seed + process_id
     print(f"[INFO] Using seed: {seed} for process {process_id}")
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
@@ -996,7 +1067,7 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
 
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
-    torch.use_deterministic_algorithms(True)
+    # torch.use_deterministic_algorithms(True)
     
     num_classes = {
         'MNIST': 10,
@@ -1023,9 +1094,18 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
     else:
         raise ValueError(f"Unsupported model type: {args.model_type}.")
 
-    train_loader, val_loader, test_loader = load_data(args.dataset, args.batch_size, seed, process_id)
-    model.init_mlp_scheduler(len(train_loader), args.num_epochs, args.dataset, args.batch_size)
+    # train_loader, val_loader, test_loader = load_data(args.dataset, args.batch_size, seed, process_id)
+    world_size = int(os.environ['WORLD_SIZE']) if args.distributed else 1
+    per_gpu_batch_size = args.batch_size // world_size
+    train_loader, val_loader, test_loader, train_sampler = load_data(
+        args.dataset, per_gpu_batch_size, seed, process_id,
+        distributed=args.distributed, world_size=world_size
+    )
+    model.init_mlp_scheduler(len(train_loader), args.num_epochs, args.dataset, per_gpu_batch_size)
     model = model.to(device)
+    if args.distributed:
+        model = nn.SyncBatchNorm.convert_sync_batchnorm(model)
+        model = DDP(model, device_ids=[process_id])
 
     # Handle checkpoint path
     if checkpoint is not None:
@@ -1040,10 +1120,12 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
         test_loader,
         num_epochs=args.num_epochs, 
         learning_rate=args.learning_rate,
+        glia_learning_rate=args.glia_learning_rate,
         device=device,
         args=args,
         process_id=process_id,
-        checkpoint=checkpoint
+        checkpoint=checkpoint,
+        train_sampler=train_sampler
     )
     
     test_accuracy_acc = test_model(model_best_acc, test_loader, args, process_id, gpu)

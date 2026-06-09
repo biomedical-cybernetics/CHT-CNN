@@ -9,16 +9,27 @@ export CKPT_DIR='.'
 # python preset.py res18-cifar100-chtss --gpus 012 --tag "channel_update=0.05_glia_rank=2_pool=avg_fixsparsity=0.7015" --override use_glia=True glia_hiddensize=2 glia_nonlinear='learnable_sigmoid' glia_pooling_type='avg' sparsity=0.7015  link_update_ratio=0.05 num_processes=3
 
 # CHTss(CM), delta2=0, 0.5, 1
-for network in 'res18' 'res50' 'vgg'
+for network in 'res50'
 do
-for dataset in 'cifar10' 'cifar100' 'tiny'
+for dataset in 'tiny'
 do
-for delta in 0 0.5 1
+for delta in 0
 do
-python preset.py $network-$dataset-chtss --gpus 012 --tag "$network-$dataset-chtss(cm)_update=0.05_glia_rank=4_pool=avg_fixsparsity=0.703_fixdelta2=$delta" --override use_glia=True glia_hiddensize=4 glia_nonlinear='learnable_sigmoid' glia_pooling_type='avg' sparsity=0.703  link_update_ratio=0.05 num_processes=3 delta_d=0 delta=$delta delta_max=$delta
+python preset.py $network-$dataset-chtss --gpus 458 --tag "$network-$dataset-chtss(cm)_update=0.05_glia_rank=4_pool=avg_fixsparsity=0.703_fixdelta2=$delta" --override use_glia=True glia_hiddensize=4 glia_nonlinear='learnable_sigmoid' glia_pooling_type='avg' sparsity=0.703  link_update_ratio=0.05 num_processes=3 delta_d=0 delta=$delta delta_max=$delta
 done
 done
 done
+
+# for network in 'vgg16'
+# do
+# for dataset in 'cifar10' 'cifar100' 'tiny'
+# do
+# for delta in 0 0.5 1
+# do
+# python preset.py $network-$dataset-chtss --gpus 012 --tag "$network-$dataset-chtss(cm)_update=0.05_glia_rank=4_pool=avg_fixsparsity=0.703_fixdelta2=$delta" --override use_glia=True glia_hiddensize=4 glia_nonlinear='learnable_sigmoid' glia_pooling_type='avg' sparsity=0.703  link_update_ratio=0.05 num_processes=3 delta_d=0 delta=$delta delta_max=$delta
+# done
+# done
+# done
 
 # # CHTs(C), delta2=0, 0.5, 1, 0.25-0.75
 # for network in 'res18' 'res50' 'vgg'

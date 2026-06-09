@@ -21,9 +21,17 @@ export CKPT_DIR='.'
 # done
 
 # CHTs(C), delta2=0, 0.5, 1, 0.25-0.75
-for network in 'res18' 'res50' 'vgg'
+for network in 'res50'
 do
-for dataset in 'cifar10' 'cifar100' 'tiny'
+for dataset in 'cifar100'
+do
+for delta in 1
+do
+python preset.py $network-$dataset-chtss --gpus 378 --tag "$network-$dataset-chts(c)_update=0.05_fixdelta2=$delta" --override link_update_ratio=0.05 num_processes=3 delta_d=0 delta=$delta delta_max=$delta use_ss=False
+done
+done
+
+for dataset in 'tiny'
 do
 python preset.py $network-$dataset-chtss --gpus 378 --tag "$network-$dataset-chts(c)_update=0.05_gradelta2" --override link_update_ratio=0.05 num_processes=3 use_ss=False
 for delta in 0 0.5 1
@@ -32,4 +40,20 @@ python preset.py $network-$dataset-chtss --gpus 378 --tag "$network-$dataset-cht
 done
 done
 done
+
+
+# for network in 'vgg16'
+# do
+# for dataset in 'cifar10' 'cifar100' 'tiny'
+# do
+# python preset.py $network-$dataset-chtss --gpus 378 --tag "$network-$dataset-chts(c)_update=0.05_gradelta2" --override link_update_ratio=0.05 num_processes=3 use_ss=False
+# for delta in 0 0.5 1
+# do
+# python preset.py $network-$dataset-chtss --gpus 378 --tag "$network-$dataset-chts(c)_update=0.05_fixdelta2=$delta" --override link_update_ratio=0.05 num_processes=3 delta_d=0 delta=$delta delta_max=$delta use_ss=False
+# done
+# done
+# done
+
+
+
 

@@ -9,4 +9,5 @@ __pycache__/
 
 checkpoints/
 checkpoints_before/
+tmp/
 05032250_channel_update=0.5_lora_lossalign_rank=2_weight=0.5_actication=None/
