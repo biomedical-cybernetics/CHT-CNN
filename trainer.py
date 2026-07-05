@@ -31,6 +31,41 @@ from utils import DatasetWrapper
 from optimizer_utils import NormSGD, reset_momentum, mask_momentum
 
 
+def _distributed_barrier():
+    if dist.is_initialized():
+        dist.barrier()
+
+
+def _broadcast_cht_topology(model):
+    """Broadcast Conv2d_CHT mask, weight, and counters from rank 0 to all ranks."""
+    if not dist.is_initialized():
+        return
+    for module in model.modules():
+        if not isinstance(module, Conv2d_CHT):
+            continue
+        dist.broadcast(module.mask, src=0)
+        dist.broadcast(module.weight.data, src=0)
+        state = torch.tensor(
+            [
+                module.num_active,
+                module.num_zeros,
+                module.num_update,
+                module.evolve_count,
+                module.sparsity,
+                module.delta,
+            ],
+            device=module.mask.device,
+            dtype=torch.float64,
+        )
+        dist.broadcast(state, src=0)
+        module.num_active = int(state[0].item())
+        module.num_zeros = int(state[1].item())
+        module.num_update = int(state[2].item())
+        module.evolve_count = int(state[3].item())
+        module.sparsity = state[4].item()
+        module.delta = state[5].item()
+
+
 def _weight_momentum_by_param(optimizer):
     """``{param: tensor}`` for CHT mwm: SGD/Muon use ``momentum_buffer``, AdamW uses ``exp_avg``."""
     mapping = {}
@@ -454,7 +489,7 @@ def load_data(dataset_name, batch_size, seed, process_id=0, distributed=False, w
         train_dataset, num_replicas=world_size, rank=process_id
     ) if distributed else None
     if distributed:
-        n_workers = 16
+        n_workers = min(4, max(1, os.cpu_count() // world_size))
     else:
         n_workers = 0  # Set to 0 for debugging to avoid multiprocessing issues
     train_loader = DataLoader(
@@ -913,6 +948,9 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
             print(f'  Test Accuracy: {test_accuracy:.2f}%')
             print('-' * 50)
 
+        if args.distributed and checkpoint:
+            _distributed_barrier()
+
         # --- Evolution ---
         evolve_es = args.evolve_es > 0 and epoch >= args.num_epochs * args.evolve_es
 
@@ -921,26 +959,38 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 if process_id == 0:
                     print('\nEvolving...')
 
-                weight_momentum_by_param = None
-                if args.remove_method == 'mwm':
-                    if args.mwm_option == 'b12' or args.mwm_option.endswith('-grad'):
-                        if args.optimizer == 'muon':
-                            weight_momentum_by_param = _weight_gradient_by_param_union(optimizers)
+                if args.distributed:
+                    _distributed_barrier()
+
+                num_active, num_all = 0, 0
+                if not args.distributed or process_id == 0:
+                    weight_momentum_by_param = None
+                    if args.remove_method == 'mwm':
+                        if args.mwm_option == 'b12' or args.mwm_option.endswith('-grad'):
+                            if args.optimizer == 'muon':
+                                weight_momentum_by_param = _weight_gradient_by_param_union(optimizers)
+                            else:
+                                weight_momentum_by_param = _weight_gradient_by_param_union(optimizer)
+                            assert weight_momentum_by_param is not None
+                        elif args.optimizer == 'muon':
+                            weight_momentum_by_param = _weight_momentum_by_param_union(optimizers)
                         else:
-                            weight_momentum_by_param = _weight_gradient_by_param_union(optimizer)
-                        assert weight_momentum_by_param is not None
-                    elif args.optimizer == 'muon':
-                        weight_momentum_by_param = _weight_momentum_by_param_union(optimizers)
+                            weight_momentum_by_param = _weight_momentum_by_param_union(optimizer)
+
+                    # remove - perc - regrow loop
+                    if args.percolation:
+                        raw_model.remove(weight_momentum_by_param)
+                        raw_model.percolate(verbose=True)
+                        num_active, num_all = raw_model.regrow()
                     else:
-                        weight_momentum_by_param = _weight_momentum_by_param_union(optimizer)
-                
-                # remove - perc - regrow loop
-                if args.percolation:
-                    raw_model.remove(weight_momentum_by_param)
-                    raw_model.percolate(verbose=(process_id == 0))
-                    num_active, num_all = raw_model.regrow()
-                else:
-                    num_active, num_all = raw_model.evolve(weight_momentum_by_param)
+                        num_active, num_all = raw_model.evolve(weight_momentum_by_param)
+
+                if args.distributed:
+                    _broadcast_cht_topology(raw_model)
+                    counts = torch.tensor([num_active, num_all], device=device, dtype=torch.long)
+                    dist.broadcast(counts, src=0)
+                    num_active, num_all = counts[0].item(), counts[1].item()
+                    _distributed_barrier()
 
                 # # remove - regrow - perc - regrow loop
                 # model.remove()
@@ -983,7 +1033,8 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
         else:
             save_checkpoint_for_training(raw_model, optimizer, num_epochs-1, val_accuracy, avg_val_loss,
                                          args, checkpoint_filename, scaler)
-        
+    if args.distributed and checkpoint:
+        _distributed_barrier()
     # Load best model for testing
     model_best_acc = deepcopy(raw_model)
     model_best_acc.load_state_dict(best_model_state_acc)
