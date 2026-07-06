@@ -424,7 +424,9 @@ def main():
         local_rank = int(os.environ['LOCAL_RANK'])
         torch.cuda.set_device(local_rank)
         dist.init_process_group(backend='nccl')
-        checkpoint_dir = create_checkpoint_dir(args) if local_rank == 0 else None
+        checkpoint_list = [create_checkpoint_dir(args) if local_rank == 0 else None]
+        dist.broadcast_object_list(checkpoint_list, src=0)
+        checkpoint_dir = checkpoint_list[0]
         result_dict = train_single_model(args, process_id=local_rank, checkpoint_path=checkpoint_dir)
         if local_rank == 0:
             results = [{

@@ -948,7 +948,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
             print(f'  Test Accuracy: {test_accuracy:.2f}%')
             print('-' * 50)
 
-        if args.distributed and checkpoint:
+        if args.distributed:
             _distributed_barrier()
 
         # --- Evolution ---
@@ -986,10 +986,11 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                         num_active, num_all = raw_model.evolve(weight_momentum_by_param)
 
                 if args.distributed:
-                    _broadcast_cht_topology(raw_model)
+                    _distributed_barrier()
                     counts = torch.tensor([num_active, num_all], device=device, dtype=torch.long)
                     dist.broadcast(counts, src=0)
                     num_active, num_all = counts[0].item(), counts[1].item()
+                    _broadcast_cht_topology(raw_model)
                     _distributed_barrier()
 
                 # # remove - regrow - perc - regrow loop
@@ -1033,7 +1034,7 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
         else:
             save_checkpoint_for_training(raw_model, optimizer, num_epochs-1, val_accuracy, avg_val_loss,
                                          args, checkpoint_filename, scaler)
-    if args.distributed and checkpoint:
+    if args.distributed:
         _distributed_barrier()
     # Load best model for testing
     model_best_acc = deepcopy(raw_model)
