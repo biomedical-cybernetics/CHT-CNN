@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import torch.distributed as dist
 from copy import deepcopy
 
 from cht_layer_ch import CHTConfig, Conv2d_CHT
@@ -41,6 +42,54 @@ class BaseCHTModel(nn.Module):
                     num_all += n_all
         
         return num_active, num_all
+
+    @torch.no_grad()
+    def sync_masks(self, src=0):
+        """Broadcast every Conv2d_CHT layer's mask / weight / evolve-state from
+        rank ``src`` to all other ranks so that every rank shares an identical
+        sparse topology.
+
+        In distributed (DDP) training the (stochastic) evolution is computed on
+        rank ``src`` only; this method propagates the result to the remaining
+        ranks. Without it each rank would evolve a *different* mask (regrow uses
+        ``torch.rand`` / ``torch.multinomial``), silently training divergent
+        models and eventually letting one rank raise (an ``assert`` or a
+        ``multinomial`` ``RuntimeError``) while the others block forever on the
+        next collective -> NCCL timeout.
+        """
+        if not dist.is_initialized():
+            return
+
+        device = next(self.parameters()).device
+        for module in self.modules():
+            if not isinstance(module, Conv2d_CHT):
+                continue
+
+            # mask (bool buffer, static shape) and weight (regrow may zero it out
+            # on rank ``src`` only, so it must be synced as well).
+            dist.broadcast(module.mask, src=src)
+            dist.broadcast(module.weight.data, src=src)
+
+            # Scalar evolve state so bookkeeping stays consistent across ranks.
+            state = torch.tensor(
+                [
+                    module.num_active,
+                    module.num_zeros,
+                    module.num_update,
+                    module.evolve_count,
+                    module.sparsity,
+                    module.delta,
+                ],
+                device=device,
+                dtype=torch.float64,
+            )
+            dist.broadcast(state, src=src)
+            module.num_active = int(state[0].item())
+            module.num_zeros = int(state[1].item())
+            module.num_update = int(state[2].item())
+            module.evolve_count = int(state[3].item())
+            module.sparsity = state[4].item()
+            module.delta = state[5].item()
 
     def remove(self, weight_momentum_by_param=None):
         """

@@ -921,33 +921,52 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                 if process_id == 0:
                     print('\nEvolving...')
 
-                weight_momentum_by_param = None
-                if args.remove_method == 'mwm':
-                    if args.mwm_option == 'b12' or args.mwm_option.endswith('-grad'):
-                        if args.optimizer == 'muon':
-                            weight_momentum_by_param = _weight_gradient_by_param_union(optimizers)
+                num_active, num_all = 0, 0
+                # NOTE (distributed safety): the evolution is stochastic (regrow
+                # uses torch.rand / torch.multinomial). If it runs independently
+                # on every rank, the masks diverge, models silently drift apart,
+                # and eventually one rank raises (an assert or a multinomial
+                # RuntimeError) while the others block on the next collective ->
+                # NCCL timeout. So compute it on rank 0 only, then broadcast the
+                # resulting masks/weights to all ranks via sync_masks().
+                if not args.distributed or process_id == 0:
+                    weight_momentum_by_param = None
+                    if args.remove_method == 'mwm':
+                        if args.mwm_option == 'b12' or args.mwm_option.endswith('-grad'):
+                            if args.optimizer == 'muon':
+                                weight_momentum_by_param = _weight_gradient_by_param_union(optimizers)
+                            else:
+                                weight_momentum_by_param = _weight_gradient_by_param_union(optimizer)
+                            assert weight_momentum_by_param is not None
+                        elif args.optimizer == 'muon':
+                            weight_momentum_by_param = _weight_momentum_by_param_union(optimizers)
                         else:
-                            weight_momentum_by_param = _weight_gradient_by_param_union(optimizer)
-                        assert weight_momentum_by_param is not None
-                    elif args.optimizer == 'muon':
-                        weight_momentum_by_param = _weight_momentum_by_param_union(optimizers)
-                    else:
-                        weight_momentum_by_param = _weight_momentum_by_param_union(optimizer)
-                
-                # remove - perc - regrow loop
-                if args.percolation:
-                    raw_model.remove(weight_momentum_by_param)
-                    raw_model.percolate(verbose=(process_id == 0))
-                    num_active, num_all = raw_model.regrow()
-                else:
-                    num_active, num_all = raw_model.evolve(weight_momentum_by_param)
+                            weight_momentum_by_param = _weight_momentum_by_param_union(optimizer)
 
-                # # remove - regrow - perc - regrow loop
-                # model.remove()
-                # model.regrow()
-                # if args.percolation:
-                #     model.percolate(verbose=(process_id == 0))
-                # num_active, num_all = model.regrow()
+                    # remove - perc - regrow loop
+                    if args.percolation:
+                        raw_model.remove(weight_momentum_by_param)
+                        raw_model.percolate(verbose=(process_id == 0))
+                        num_active, num_all = raw_model.regrow()
+                    else:
+                        num_active, num_all = raw_model.evolve(weight_momentum_by_param)
+
+                    # # remove - regrow - perc - regrow loop
+                    # model.remove()
+                    # model.regrow()
+                    # if args.percolation:
+                    #     model.percolate(verbose=(process_id == 0))
+                    # num_active, num_all = model.regrow()
+
+                # Propagate rank-0's evolved topology to every rank and keep the
+                # printed counts consistent.
+                if args.distributed:
+                    dist.barrier()
+                    raw_model.sync_masks(src=0)
+                    counts = torch.tensor([num_active, num_all], device=device, dtype=torch.long)
+                    dist.broadcast(counts, src=0)
+                    num_active, num_all = int(counts[0].item()), int(counts[1].item())
+                    dist.barrier()
 
                 if args.optimizer == 'muon':
                     target_optimizer = None
@@ -1109,6 +1128,8 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
     if args.distributed:
         model = nn.SyncBatchNorm.convert_sync_batchnorm(model)
         model = DDP(model, device_ids=[process_id])
+        # Make sure every rank starts from an identical sparse topology.
+        model.module.sync_masks(src=0)
 
     # Handle checkpoint path
     if checkpoint is not None:
