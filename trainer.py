@@ -502,6 +502,125 @@ def apply_conv2d_cht_grad_mask(model):
             module.weight.grad.mul_(module.mask.unsqueeze(-1).unsqueeze(-1))
 
 
+# ==========================================================================
+# Full training-state checkpointing for crash-safe resume.
+# A rolling "resume.pth" is written at the end of every fully-completed epoch,
+# so training can restart from the last finished epoch with all state restored:
+# weights + CHT mask buffers, per-layer CHT evolve scalar state (not in
+# state_dict), all optimizers/schedulers, the AMP scaler, best-model bookkeeping,
+# metric histories, and the RNG states.
+# ==========================================================================
+
+def _iter_cht_modules(model):
+    return [m for m in model.modules() if isinstance(m, Conv2d_CHT)]
+
+
+def _gather_cht_state(model):
+    """Collect per-Conv2d_CHT evolve state that is NOT part of state_dict()."""
+    states = []
+    for m in _iter_cht_modules(model):
+        states.append({
+            'num_active': int(m.num_active),
+            'num_zeros': int(m.num_zeros),
+            'num_update': int(m.num_update),
+            'evolve_count': int(getattr(m, 'evolve_count', 0)),
+            'sparsity': float(m.sparsity),
+            'delta': float(m.delta),
+            'delta_remove': float(getattr(m, 'delta_remove', m.delta)),
+        })
+    return states
+
+
+def _restore_cht_state(model, states):
+    mods = _iter_cht_modules(model)
+    if not states or len(mods) != len(states):
+        print(f'[WARN] CHT state count mismatch ({len(mods)} vs '
+              f'{len(states) if states else 0}); skip restoring evolve state')
+        return
+    for m, s in zip(mods, states):
+        m.num_active = int(s['num_active'])
+        m.num_zeros = int(s['num_zeros'])
+        m.num_update = int(s['num_update'])
+        if hasattr(m, 'evolve_count'):
+            m.evolve_count = int(s['evolve_count'])
+        m.sparsity = float(s['sparsity'])
+        m.delta = float(s['delta'])
+        if hasattr(m, 'delta_remove'):
+            m.delta_remove = float(s['delta_remove'])
+
+
+def _move_optimizer_state_to_device(optimizer, device):
+    for state in optimizer.state.values():
+        for k, v in state.items():
+            if isinstance(v, torch.Tensor):
+                state[k] = v.to(device)
+
+
+def save_resume_checkpoint(path, raw_model, opt_list, sch_list, scaler, epoch, args, train_state):
+    """Atomically write the full training state for the just-finished `epoch`."""
+    checkpoint = {
+        'epoch': epoch,
+        'model_state_dict': raw_model.state_dict(),
+        'optimizer_state_dicts': [o.state_dict() for o in opt_list],
+        'scheduler_state_dicts': [s.state_dict() for s in sch_list],
+        'scaler_state_dict': scaler.state_dict() if scaler is not None else None,
+        'cht_state': _gather_cht_state(raw_model),
+        'best_val_acc': train_state['best_val_acc'],
+        'best_val_loss': train_state['best_val_loss'],
+        'best_epoch_acc': train_state['best_epoch_acc'],
+        'best_epoch_loss': train_state['best_epoch_loss'],
+        'best_model_state_acc': train_state['best_model_state_acc'],
+        'best_model_state_loss': train_state['best_model_state_loss'],
+        'histories': train_state['histories'],
+        'random_state': random.getstate(),
+        'numpy_state': np.random.get_state(),
+        'torch_state': torch.get_rng_state(),
+        'cuda_state': torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+        'timestamp': datetime.now().isoformat(),
+    }
+    # Atomic write: dump to a temp file then rename, so a crash mid-write can
+    # never corrupt the previous good checkpoint.
+    tmp_path = f'{path}.tmp'
+    torch.save(checkpoint, tmp_path)
+    os.replace(tmp_path, path)
+
+
+def load_resume_checkpoint(path, raw_model, opt_list, sch_list, scaler, device):
+    """Restore the full training state saved by `save_resume_checkpoint`."""
+    checkpoint = torch.load(path, map_location='cpu', weights_only=False)
+
+    missing, unexpected = raw_model.load_state_dict(checkpoint['model_state_dict'], strict=False)
+    if missing:
+        print(f'[WARNING] Missing keys when loading model: {missing}')
+    if unexpected:
+        print(f'[WARNING] Unexpected keys when loading model: {unexpected}')
+    raw_model.to(device)
+
+    for opt, sd in zip(opt_list, checkpoint.get('optimizer_state_dicts', [])):
+        opt.load_state_dict(sd)
+        _move_optimizer_state_to_device(opt, device)
+    for sch, sd in zip(sch_list, checkpoint.get('scheduler_state_dicts', [])):
+        sch.load_state_dict(sd)
+    if scaler is not None and checkpoint.get('scaler_state_dict') is not None:
+        scaler.load_state_dict(checkpoint['scaler_state_dict'])
+
+    _restore_cht_state(raw_model, checkpoint.get('cht_state', []))
+
+    if 'random_state' in checkpoint:
+        random.setstate(checkpoint['random_state'])
+    if 'numpy_state' in checkpoint:
+        np.random.set_state(checkpoint['numpy_state'])
+    if checkpoint.get('torch_state') is not None:
+        torch.set_rng_state(checkpoint['torch_state'])
+    if checkpoint.get('cuda_state') is not None and torch.cuda.is_available():
+        try:
+            torch.cuda.set_rng_state_all(checkpoint['cuda_state'])
+        except Exception as e:
+            print(f'[WARN] Failed to restore CUDA RNG state: {e}')
+
+    return checkpoint
+
+
 def train_model(model, train_loader, val_loader, test_loader, num_epochs, learning_rate,
                 args: Args, device, process_id=0, checkpoint=None, train_sampler=None,
                 glia_learning_rate=None):
@@ -721,26 +840,66 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
     # else:
     #     raise NotImplementedError(f"Unsupported dataset: {args.dataset}.")
     
-    # Initialize best model tracking
+    # Initialize best model tracking (pre-initialized so a resume or an early
+    # crash never leaves these undefined for the final "load best model" step).
     best_val_loss = float('inf')
     best_val_acc = 0.
+    best_epoch_acc = 0
+    best_epoch_loss = 0
+    best_model_state_acc = deepcopy(raw_model.state_dict())
+    best_model_state_loss = deepcopy(raw_model.state_dict())
     start_epoch = 0
     val_acc_history = []  # Track validation accuracy history
     val_loss_history = []  # Track validation loss history
     train_loss_history = []  # Track training loss history
     train_acc_history = []  # Track training accuracy history
     test_acc_history = []  # Track test accuracy history
-    
-    # Resume training from checkpoint if available
-    if checkpoint and Path(checkpoint).exists():
+
+    # Normalize optimizers / schedulers to lists (muon setups use several).
+    if args.optimizer == 'muon':
+        opt_list = optimizers
+        sch_list = schedulers
+    else:
+        opt_list = [optimizer]
+        sch_list = [scheduler]
+
+    # Rolling resume-checkpoint path. In distributed mode every rank loads the
+    # same 'resume.pth' (rank 0 writes it); otherwise each process keeps its own.
+    if checkpoint:
+        resume_name = 'resume.pth' if args.distributed else f'resume-process{process_id}.pth'
+        resume_path = Path(checkpoint) / resume_name
+    else:
+        resume_path = None
+
+    # Resume from the last fully-completed epoch if a resume checkpoint exists.
+    if resume_path is not None and resume_path.exists():
         try:
-            start_epoch, val_acc, val_loss, model_config = load_checkpoint_for_training(
-                checkpoint, model, optimizer, args, scaler
-            )
-            start_epoch += 1  # Start from next epoch
-            print(f'[INFO] Resuming training from epoch {start_epoch}')
+            ckpt = load_resume_checkpoint(
+                str(resume_path), raw_model, opt_list, sch_list, scaler, device)
+            start_epoch = int(ckpt['epoch']) + 1
+            best_val_acc = ckpt.get('best_val_acc', best_val_acc)
+            best_val_loss = ckpt.get('best_val_loss', best_val_loss)
+            best_epoch_acc = ckpt.get('best_epoch_acc', best_epoch_acc)
+            best_epoch_loss = ckpt.get('best_epoch_loss', best_epoch_loss)
+            if ckpt.get('best_model_state_acc') is not None:
+                best_model_state_acc = ckpt['best_model_state_acc']
+            if ckpt.get('best_model_state_loss') is not None:
+                best_model_state_loss = ckpt['best_model_state_loss']
+            hist = ckpt.get('histories', {}) or {}
+            val_acc_history = hist.get('val_acc_history', val_acc_history)
+            val_loss_history = hist.get('val_loss_history', val_loss_history)
+            train_loss_history = hist.get('train_loss_history', train_loss_history)
+            train_acc_history = hist.get('train_acc_history', train_acc_history)
+            test_acc_history = hist.get('test_acc_history', test_acc_history)
+            if args.distributed:
+                # Guarantee identical topology across ranks after resume.
+                raw_model.sync_masks(src=0)
+                dist.barrier()
+            if process_id == 0:
+                print(f'[INFO] Resumed from epoch {start_epoch} '
+                      f'(best val acc {best_val_acc:.2f}% @ epoch {best_epoch_acc})')
         except Exception as e:
-            print(f'[ERROR] Failed to load checkpoint: {e}')
+            print(f'[ERROR] Failed to load resume checkpoint: {e}')
             print('[INFO] Starting training from scratch')
             start_epoch = 0
     
@@ -1015,6 +1174,32 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
                     print(f'sparsity: {sparsity:.2f}%')
                 
     
+        # --- Rolling resume checkpoint: persist this fully-completed epoch ---
+        # Written after evolve so the saved masks/weights match the exact state
+        # from which epoch (epoch + 1) should continue.
+        if resume_path is not None and (not args.distributed or process_id == 0):
+            train_state = {
+                'best_val_acc': best_val_acc,
+                'best_val_loss': best_val_loss,
+                'best_epoch_acc': best_epoch_acc,
+                'best_epoch_loss': best_epoch_loss,
+                'best_model_state_acc': best_model_state_acc,
+                'best_model_state_loss': best_model_state_loss,
+                'histories': {
+                    'val_acc_history': val_acc_history,
+                    'val_loss_history': val_loss_history,
+                    'train_loss_history': train_loss_history,
+                    'train_acc_history': train_acc_history,
+                    'test_acc_history': test_acc_history,
+                },
+            }
+            save_resume_checkpoint(
+                str(resume_path), raw_model, opt_list, sch_list, scaler, epoch, args, train_state)
+            if process_id == 0:
+                print(f'[INFO] Saved resume checkpoint at epoch {epoch + 1} -> {resume_path}')
+        if args.distributed:
+            dist.barrier()
+
     # Save last epoch model
     if (args.distributed and process_id == 0) or (not args.distributed and checkpoint):
         checkpoint_filename = f'{checkpoint}/process{process_id}-last-{val_accuracy:.2f}.pth'

@@ -6,7 +6,7 @@ import torch.distributed as dist
 import os
 import json
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from dataclasses import fields
 
@@ -423,8 +423,28 @@ def main():
     if args.distributed:
         local_rank = int(os.environ['LOCAL_RANK'])
         torch.cuda.set_device(local_rank)
-        dist.init_process_group(backend='nccl')
-        checkpoint_dir = create_checkpoint_dir(args) if local_rank == 0 else None
+        # timeout 调大到 60min：训练途中若某个 rank 因共用卡争抢 / 数据 I/O 卡顿而
+        # 短暂掉队，默认 10min 看门狗会把整组打死（本次 epoch1 中途的单标量 ALLREDUCE
+        # 超时即属此类）。device_id 让 barrier 绑定到本 rank 的设备，消除告警并更稳。
+        dist.init_process_group(
+            backend='nccl',
+            timeout=timedelta(minutes=60),
+            device_id=torch.device(f'cuda:{local_rank}'),
+        )
+        # 广播 checkpoint 目录给所有 rank：续训时每个 rank 都要能读到 resume.pth，
+        # 从而恢复出完全一致的权重 / 优化器 / 掩码状态。
+        if local_rank == 0:
+            if args.checkpoint and os.path.isdir(args.checkpoint) \
+                    and os.path.exists(os.path.join(args.checkpoint, 'resume.pth')):
+                cdir = args.checkpoint
+                print(f'[INFO] Resuming into existing checkpoint dir: {cdir}')
+            else:
+                cdir = create_checkpoint_dir(args)
+            checkpoint_list = [cdir]
+        else:
+            checkpoint_list = [None]
+        dist.broadcast_object_list(checkpoint_list, src=0)
+        checkpoint_dir = checkpoint_list[0]
         result_dict = train_single_model(args, process_id=local_rank, checkpoint_path=checkpoint_dir)
         if local_rank == 0:
             results = [{
