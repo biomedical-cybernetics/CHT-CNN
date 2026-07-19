@@ -457,21 +457,33 @@ def load_data(dataset_name, batch_size, seed, process_id=0, distributed=False, w
         n_workers = 16
     else:
         n_workers = 0  # Set to 0 for debugging to avoid multiprocessing issues
+
+    # ImageNet 常是数据加载瓶颈：开启 pin_memory / persistent_workers / prefetch
+    # 喂饱 GPU（避免每个 epoch 反复重建 worker、H2D 拷贝不重叠）；并给 val/test 也
+    # 分配 worker（原来是 0，单线程全量评估很慢）。不改动确定性设置以保留可复现。
+    def _loader_kwargs(nw):
+        kw = dict(num_workers=nw, pin_memory=True)
+        if nw > 0:
+            kw['persistent_workers'] = True
+            kw['prefetch_factor'] = 4
+        return kw
+
     train_loader = DataLoader(
         train_dataset, batch_size=batch_size,
         sampler=train_sampler, shuffle=(train_sampler is None),
-        num_workers=n_workers, drop_last=True
+        drop_last=True, **_loader_kwargs(n_workers)
     )
     val_sampler = DistributedSampler(val_dataset, shuffle=False) if distributed else None
     test_sampler = DistributedSampler(test_dataset, shuffle=False) if distributed else None
+    eval_workers = min(8, n_workers)
 
     val_loader = DataLoader(
         val_dataset,
         batch_size=batch_size,
         sampler=val_sampler,
         shuffle=False,
-        num_workers=0,
-        drop_last=False
+        drop_last=False,
+        **_loader_kwargs(eval_workers)
     )
 
     test_loader = DataLoader(
@@ -479,8 +491,8 @@ def load_data(dataset_name, batch_size, seed, process_id=0, distributed=False, w
         batch_size=batch_size,
         sampler=test_sampler,
         shuffle=False,
-        num_workers=0,
-        drop_last=False
+        drop_last=False,
+        **_loader_kwargs(eval_workers)
     )
     # val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
     # test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
