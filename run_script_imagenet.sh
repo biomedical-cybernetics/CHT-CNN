@@ -9,8 +9,8 @@ for network in 'res50'
 do
 for dataset in 'imagenet'
 do
-# 低精度(混合精度 AMP)训练开关：1=开启, 0=关闭
-USE_AMP=1
+# 低精度(混合精度 AMP)训练开关：1=开启, 0=关闭（默认关闭，需要时改成 1）
+USE_AMP=0
 AMP_OVERRIDE=""
 if [ "$USE_AMP" = "1" ]; then AMP_OVERRIDE="use_amp=True"; fi
 # python preset.py $network-$dataset-chtss --gpus 4 --tag "$network-$dataset-dense" --override num_processes=1 sparsity=0.0 link_update_ratio=0.0
