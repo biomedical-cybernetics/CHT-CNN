@@ -460,10 +460,30 @@ def load_data(dataset_name, batch_size, seed, process_id=0, distributed=False, w
     train_loader = DataLoader(
         train_dataset, batch_size=batch_size,
         sampler=train_sampler, shuffle=(train_sampler is None),
-        num_workers=n_workers
+        num_workers=n_workers, drop_last=True
     )
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
+    val_sampler = DistributedSampler(val_dataset, shuffle=False) if distributed else None
+    test_sampler = DistributedSampler(test_dataset, shuffle=False) if distributed else None
+
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=batch_size,
+        sampler=val_sampler,
+        shuffle=False,
+        num_workers=0,
+        drop_last=False
+    )
+
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=batch_size,
+        sampler=test_sampler,
+        shuffle=False,
+        num_workers=0,
+        drop_last=False
+    )
+    # val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
+    # test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=n_workers)
         
     # # Create data loaders
     # train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
@@ -740,6 +760,8 @@ def train_model(model, train_loader, val_loader, test_loader, num_epochs, learni
             disable=process_id != 0,
             leave=False
         ):
+            # if batch_idx > 10:
+            #     break  # Limit to first 10 batches for debugging
             data, target = data.to(device), target.to(device)
             
             # # Debugging

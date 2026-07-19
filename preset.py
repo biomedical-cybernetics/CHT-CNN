@@ -162,7 +162,7 @@ RESNET50_IMAGENET_BASE = {
     'model_type': 'ResNet50',
     'dataset': 'IMAGENET',
     'num_epochs': 100,
-    'batch_size': 128,
+    'batch_size': 64,
     'learning_rate': 0.1,
     'weight_decay': 5e-4,
 }
