@@ -46,6 +46,7 @@ class Args:
     # Standard SE (input-oriented) contextual modulation baseline
     use_se: bool
     se_reduction: int
+    se_hiddensize: int
 
     # Optimizer behavior when masks change
     # '' (default): keep optimizer as-is
@@ -300,6 +301,12 @@ def create_parser() -> argparse.ArgumentParser:
         type=int,
         default=16,
         help='Reduction ratio for SE bottleneck (hidden = c_in // se_reduction)'
+    )
+    sparsity_group.add_argument(
+        '--se_hiddensize',
+        type=int,
+        default=0,
+        help='If >0, fix SE bottleneck width directly (iso-hidden comparison with glia); overrides se_reduction'
     )
 
     # Task parameters

@@ -57,8 +57,11 @@ class CHTConfig:
     # Standard Squeeze-and-Excitation (input-oriented contextual modulation).
     # Baseline requested by reviewer: SE recalibrates the conv *input* (c_in),
     # in contrast to glia (transponder) which modulates the conv *output* (c_out).
+    # se_hiddensize > 0 fixes the bottleneck width directly (for iso-hidden
+    # comparison with glia); otherwise hidden = c_in // se_reduction.
     use_se: bool = False
     se_reduction: int = 16
+    se_hiddensize: int = 0
 
 
 class LearnableSigmoid(nn.Module):
@@ -82,9 +85,10 @@ class SEBlock(nn.Module):
     output-oriented (transponder) modulation.
     """
 
-    def __init__(self, channels: int, reduction: int = 16):
+    def __init__(self, channels: int, reduction: int = 16, hidden: int | None = None):
         super().__init__()
-        hidden = max(1, channels // reduction)
+        if hidden is None or hidden <= 0:
+            hidden = max(1, channels // reduction)
         self.pool = nn.AdaptiveAvgPool2d(1)
         self.fc = nn.Sequential(
             nn.Linear(channels, hidden),
@@ -300,7 +304,9 @@ class Conv2d_CHT(nn.Module):
         self.use_se = getattr(cht_config, 'use_se', False)
         if self.use_se:
             self.se_reduction = getattr(cht_config, 'se_reduction', 16)
-            self.se_block = SEBlock(self.c_in, reduction=self.se_reduction)
+            self.se_hiddensize = getattr(cht_config, 'se_hiddensize', 0)
+            se_hidden = self.se_hiddensize if self.se_hiddensize and self.se_hiddensize > 0 else None
+            self.se_block = SEBlock(self.c_in, reduction=self.se_reduction, hidden=se_hidden)
 
     def forward(self, x):
         # ===== SE (input-oriented) Modulation: recalibrate the conv input =====
