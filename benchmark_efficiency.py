@@ -75,7 +75,12 @@ DATASET_META = {
 MODE_SPECS = {
     'dense': ('chtss', {'sparsity': 0.0, 'link_update_ratio': 0.0, 'use_glia': False}),
     'set':   ('set',   {'link_update_ratio': 0.05, 'use_glia': False}),
-    'cm':    ('chtss', {'link_update_ratio': 0.05, 'use_glia': True,
+    # NOTE: use_ss=False so the freshly-built CM mask initializes at the TARGET
+    # sparsity (0.70) instead of ss_sparsity_initial (0.50). With use_ss=True the
+    # scheduled-sparsity schedule only reaches 0.70 during training, which would
+    # make an untrained model report ~50% and mismatch SET. (For --checkpoint
+    # runs this is irrelevant; the real trained mask is used.)
+    'cm':    ('chtss', {'link_update_ratio': 0.05, 'use_ss': False, 'use_glia': True,
                         'glia_hiddensize': 4, 'glia_nonlinear': 'learnable_sigmoid',
                         'glia_pooling_type': 'avg'}),
 }

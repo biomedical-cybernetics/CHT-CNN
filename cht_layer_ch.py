@@ -54,6 +54,12 @@ class CHTConfig:
 
     ds_option: str
 
+    # Standard Squeeze-and-Excitation (input-oriented contextual modulation).
+    # Baseline requested by reviewer: SE recalibrates the conv *input* (c_in),
+    # in contrast to glia (transponder) which modulates the conv *output* (c_out).
+    use_se: bool = False
+    se_reduction: int = 16
+
 
 class LearnableSigmoid(nn.Module):
     def __init__(self, init_alpha=1.0):
@@ -64,6 +70,34 @@ class LearnableSigmoid(nn.Module):
     def forward(self, x):
         alpha = torch.clamp(self.alpha, min=0.01, max=10.0)
         return torch.sigmoid(alpha * x)
+
+
+class SEBlock(nn.Module):
+    """Standard Squeeze-and-Excitation block (Hu et al., CVPR 2018).
+
+    Input-oriented channel modulation: squeezes the *input* feature map with
+    global average pooling, learns per-channel gates through a bottleneck MLP
+    (channels -> channels//reduction -> channels), and recalibrates the same
+    feature map. This is the input-oriented counterpart to glia's
+    output-oriented (transponder) modulation.
+    """
+
+    def __init__(self, channels: int, reduction: int = 16):
+        super().__init__()
+        hidden = max(1, channels // reduction)
+        self.pool = nn.AdaptiveAvgPool2d(1)
+        self.fc = nn.Sequential(
+            nn.Linear(channels, hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(hidden, channels),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x):
+        b, c, _, _ = x.size()
+        z = self.pool(x).view(b, c)          # squeeze: (B, C)
+        s = self.fc(z).view(b, c, 1, 1)      # excite:  (B, C, 1, 1) in (0, 1)
+        return x * s                          # scale (input recalibration)
 
 
 class Conv2d_CHT(nn.Module):
@@ -261,7 +295,18 @@ class Conv2d_CHT(nn.Module):
                 else:
                     raise ValueError(f"Unknown lora activation type: {self.lora_activation}")
 
+        # ===== SE (standard Squeeze-and-Excitation, input-oriented) part =====
+        # args: use_se, se_reduction
+        self.use_se = getattr(cht_config, 'use_se', False)
+        if self.use_se:
+            self.se_reduction = getattr(cht_config, 'se_reduction', 16)
+            self.se_block = SEBlock(self.c_in, reduction=self.se_reduction)
+
     def forward(self, x):
+        # ===== SE (input-oriented) Modulation: recalibrate the conv input =====
+        if self.use_se:
+            x = self.se_block(x)
+
         masked_weight = self.weight * self.mask.view(self.c_out, self.c_in, 1, 1)
         if self.bias is not None:
             out = F.conv2d(x, masked_weight, self.bias, stride=self.stride, padding=self.padding)

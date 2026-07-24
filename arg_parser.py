@@ -43,6 +43,10 @@ class Args:
     lora_align_loss_weight: float
     lora_activation: str
 
+    # Standard SE (input-oriented) contextual modulation baseline
+    use_se: bool
+    se_reduction: int
+
     # Optimizer behavior when masks change
     # '' (default): keep optimizer as-is
     # 'reset': re-create optimizer when masks change
@@ -284,6 +288,18 @@ def create_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.0,
         help='Weight for loss alignment in lora sum contextual modulation'
+    )
+
+    sparsity_group.add_argument(
+        '--use_se',
+        action='store_true',
+        help='Enable standard SE (input-oriented) channel modulation baseline'
+    )
+    sparsity_group.add_argument(
+        '--se_reduction',
+        type=int,
+        default=16,
+        help='Reduction ratio for SE bottleneck (hidden = c_in // se_reduction)'
     )
 
     # Task parameters
