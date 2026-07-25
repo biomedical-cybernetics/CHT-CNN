@@ -96,18 +96,35 @@ function [T, gm] = run_topological_measures(mat_path, measure_funcs_dir, out_csv
             fprintf('\n[GLOBAL] connected layered graph: %d nodes, %d edges\n', ...
                     size(A,1), nnz(A)/2);
             gm = compute_topological_measures_v3(A, request);
-            Gnames = fieldnames(gm);
-            for i = 1:numel(Gnames)
-                v = gm.(Gnames{i});
-                if isscalar(v)
-                    fprintf('  %-18s = %g\n', Gnames{i}, v);
+
+            % compute_topological_measures_v3 may return some measures as 1x1
+            % SPARSE scalars (e.g. char_path / efficiency computed via sparse
+            % graph algorithms). Densify every field so that neither the
+            % fprintf('%g',...) below, save(), nor the batch summary's
+            % double(gm.field) ever hit "Function is not defined for sparse
+            % inputs." (disp() tolerates sparse, which is why a bare debug
+            % script that only disp()'d gm never surfaced this.)
+            gf = fieldnames(gm);
+            for j = 1:numel(gf)
+                if issparse(gm.(gf{j}))
+                    gm.(gf{j}) = full(gm.(gf{j}));
                 end
             end
+
+            % Persist the global measures BEFORE printing, so even a printing
+            % issue can never discard the results we already computed.
             if ~isempty(out_csv)
                 [p, base, ~] = fileparts(out_csv);
                 gout = fullfile(p, [base '_global.mat']);
                 save(gout, 'gm');
                 fprintf('[OK] Wrote global measures to %s\n', gout);
+            end
+            Gnames = fieldnames(gm);
+            for i = 1:numel(Gnames)
+                v = gm.(Gnames{i});
+                if isscalar(v)
+                    fprintf('  %-18s = %g\n', Gnames{i}, full(v));
+                end
             end
         catch err
             warning(['Global measures failed on %s: %s. ' ...
