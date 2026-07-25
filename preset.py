@@ -158,6 +158,40 @@ RESNET18_IMAGENET_BASE = {
     'weight_decay': 5e-4,
 }
 
+# ------ ImageNet-100 ------
+RESNET18_IMAGENET100_BASE = {
+    'model_type': 'ResNet18',
+    'dataset': 'IMAGENET100',
+    'num_epochs': 100,
+    'batch_size': 256,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
+RESNET50_IMAGENET100_BASE = {
+    'model_type': 'ResNet50',
+    'dataset': 'IMAGENET100',
+    'num_epochs': 100,
+    'batch_size': 64,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
+VGG16_IMAGENET100_BASE = {
+    'model_type': 'VGG16_CIFAR_BN',
+    'dataset': 'IMAGENET100',
+    'num_epochs': 100,
+    'batch_size': 256,
+    'learning_rate': 0.1,
+    'weight_decay': 5e-4,
+
+    'num_processes': 3,
+}
+
 RESNET50_IMAGENET_BASE = {
     'model_type': 'ResNet50',
     'dataset': 'IMAGENET',
@@ -346,6 +380,31 @@ PRESET_CONFIGS = {
     'vgg16-imagenet-chtss': {
         **VGG16_IMAGENET_BASE,
         **CHTss_BASE,
+    },
+
+    # ------ ImageNet-100 ------
+    'res18-in100-ds': {
+        **RESNET18_IMAGENET100_BASE,
+        **DENSE_BASE,
+    },
+    'res18-in100-set': {
+        **RESNET18_IMAGENET100_BASE,
+        **SET_BASE,
+    },
+    'res18-in100-chtss': {
+        **RESNET18_IMAGENET100_BASE,
+        **CHTss_BASE,
+        'ss_duration': 75,   # match num_epochs=100 (CHTss_BASE=225 is tuned for 300-epoch CIFAR)
+    },
+    'res50-in100-chtss': {
+        **RESNET50_IMAGENET100_BASE,
+        **CHTss_BASE,
+        'ss_duration': 75,
+    },
+    'vgg16-in100-chtss': {
+        **VGG16_IMAGENET100_BASE,
+        **CHTss_BASE,
+        'ss_duration': 75,
     },
 }
 

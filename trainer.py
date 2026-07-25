@@ -25,7 +25,7 @@ import models
 from cht_layer_ch import Conv2d_CHT, CHTConfig
 from arg_parser import Args
 from dataclasses import fields
-from utils import TinyImageNetDataset, save_checkpoint_for_training, load_checkpoint_for_training
+from utils import TinyImageNetDataset, ImageNet100Dataset, save_checkpoint_for_training, load_checkpoint_for_training
 from config import STORAGE_DIR
 from utils import DatasetWrapper
 from optimizer_utils import NormSGD, reset_momentum, mask_momentum
@@ -430,6 +430,36 @@ def load_data(dataset_name, batch_size, seed, process_id=0, distributed=False, w
             split='val',
             transform=test_transform
         )
+    elif dataset_name.upper() in ('IMAGENET100', 'IN100'):
+        # ImageNet-100 (HF parquet). Source images are ~160px on the shorter
+        # side; we follow the standard ImageNet 224 pipeline for consistency
+        # with the IMAGENET branch above.
+        train_transform = transforms.Compose([
+            transforms.RandomResizedCrop(224),
+            transforms.RandomHorizontalFlip(),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+        ])
+
+        test_transform = transforms.Compose([
+            transforms.Resize(256),
+            transforms.CenterCrop(224),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+        ])
+
+        imagenet100_root = data_dir / 'imagenet-100'
+
+        train_dataset = ImageNet100Dataset(
+            root_dir=imagenet100_root,
+            split='train'
+        )
+
+        test_dataset = ImageNet100Dataset(
+            root_dir=imagenet100_root,
+            split='validation',
+            transform=test_transform
+        )
     else:
         raise ValueError(f"Unsupported dataset: {dataset_name}.")
     
@@ -525,6 +555,58 @@ def apply_conv2d_cht_grad_mask(model):
 
 def _iter_cht_modules(model):
     return [m for m in model.modules() if isinstance(m, Conv2d_CHT)]
+
+
+def load_topology_and_reinit(model, ckpt_path, process_id=0):
+    """Fixed-topology retrain hook.
+
+    Copy the per-layer Conv2d_CHT `mask` (topology) from a trained checkpoint
+    into `model`, keep the freshly-initialized weights (masked-out entries are
+    zeroed so previously-pruned links stay 0), and freeze the topology by
+    disabling link updates so the mask never changes during retraining.
+    """
+    ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+    state = ckpt.get('model_state_dict', ckpt) if isinstance(ckpt, dict) else ckpt
+
+    n_layers, n_active, n_total = 0, 0, 0
+    for name, module in model.named_modules():
+        if not isinstance(module, Conv2d_CHT):
+            continue
+        # Match the mask key, tolerating an extra/missing 'module.' (DDP) prefix.
+        key = f'{name}.mask'
+        if key not in state:
+            alt = key[len('module.'):] if key.startswith('module.') else 'module.' + key
+            key = alt if alt in state else key
+        if key not in state:
+            raise KeyError(f'[topology_ckpt] mask for layer "{name}" not found in {ckpt_path}')
+
+        mask = state[key].to(dtype=module.mask.dtype, device=module.mask.device)
+        if mask.shape != module.mask.shape:
+            raise ValueError(f'[topology_ckpt] mask shape mismatch at "{name}": '
+                             f'ckpt {tuple(mask.shape)} vs model {tuple(module.mask.shape)}')
+        with torch.no_grad():
+            module.mask.copy_(mask)
+            # keep only the active weights (freshly initialized); zero pruned links
+            module.weight.mul_(module.mask.view(module.c_out, module.c_in, 1, 1))
+
+        # Freeze the topology: no link removal/regrow during retraining.
+        module.link_update_ratio = 0.0
+        module.num_update = 0
+        module.use_ss = False
+        active = int(module.mask.sum().item())
+        module.num_active = active
+        module.num_zeros = module.mask.numel() - active
+        module.sparsity = 1.0 - active / module.mask.numel()
+
+        n_layers += 1
+        n_active += active
+        n_total += module.mask.numel()
+
+    if process_id == 0:
+        print(f'[topology_ckpt] Loaded fixed topology from {ckpt_path}: '
+              f'{n_layers} Conv2d_CHT layers, active {n_active}/{n_total} '
+              f'(overall sparsity {1 - n_active / max(1, n_total):.4f}). '
+              f'Weights reinitialized; topology frozen.')
 
 
 def _gather_cht_state(model):
@@ -1316,6 +1398,8 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
         'CIFAR10': 10,
         'CIFAR100': 100,
         'IMAGENET': 1000,
+        'IMAGENET100': 100,
+        'IN100': 100,
         'TINY': 200
     }[args.dataset.upper()]
     
@@ -1334,6 +1418,11 @@ def train_single_model(args: Args, process_id: int = 0, checkpoint_path: str = N
         model = models.ResNet152(cht_config, num_classes)
     else:
         raise ValueError(f"Unsupported model type: {args.model_type}.")
+
+    # Fixed-topology retrain: overlay masks from a trained checkpoint onto the
+    # freshly-initialized model and freeze the topology (keep only the structure).
+    if getattr(args, 'topology_ckpt', ''):
+        load_topology_and_reinit(model, args.topology_ckpt, process_id=process_id)
 
     # train_loader, val_loader, test_loader = load_data(args.dataset, args.batch_size, seed, process_id)
     world_size = int(os.environ['WORLD_SIZE']) if args.distributed else 1

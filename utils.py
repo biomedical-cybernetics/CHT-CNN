@@ -126,6 +126,80 @@ class TinyImageNetDataset(Dataset):
         return image, label
 
 
+class ImageNet100Dataset(Dataset):
+    """ImageNet-100 loader for the HuggingFace parquet format.
+
+    Expects ``root_dir/data`` to contain shards named ``train-*.parquet`` and
+    ``validation-*.parquet``. Each row has an ``image`` column (HF Image
+    feature: a struct with ``bytes``/``path``) and an integer ``label`` in
+    [0, 99]. Images are decoded lazily in ``__getitem__`` so the raw bytes stay
+    in Arrow's (fork-shared) buffers instead of being copied into Python.
+    """
+
+    def __init__(self, root_dir, split='train', transform=None):
+        import glob
+
+        self.transform = transform
+        data_dir = os.path.join(str(root_dir), 'data')
+
+        if split == 'train':
+            pattern = os.path.join(data_dir, 'train-*.parquet')
+        elif split in ('val', 'validation', 'test'):
+            pattern = os.path.join(data_dir, 'validation-*.parquet')
+        else:
+            raise ValueError(f"Unknown split for ImageNet-100: {split}")
+
+        files = sorted(glob.glob(pattern))
+        if not files:
+            raise FileNotFoundError(
+                f"No parquet shards matched {pattern}. "
+                f"Point DISK_BASE/data at the imagenet-100 folder."
+            )
+
+        try:
+            import pyarrow.parquet as pq
+            import pyarrow as pa
+        except ImportError as e:
+            raise ImportError(
+                "ImageNet-100 loading requires pyarrow (pip install pyarrow)."
+            ) from e
+
+        table = pa.concat_tables(
+            [pq.read_table(f, columns=['image', 'label']) for f in files]
+        )
+        # Keep the Arrow columns; scalars are decoded on demand in __getitem__.
+        self.image_col = table.column('image')
+        self.label_col = table.column('label')
+        self._len = table.num_rows
+
+    def __len__(self):
+        return self._len
+
+    def __getitem__(self, idx):
+        import io
+
+        rec = self.image_col[idx].as_py()   # {'bytes': b'...', 'path': ...}
+        label = int(self.label_col[idx].as_py())
+
+        if isinstance(rec, dict):
+            img_bytes = rec.get('bytes')
+            img_path = rec.get('path')
+        else:
+            img_bytes, img_path = rec, None
+
+        if img_bytes is not None:
+            image = Image.open(io.BytesIO(img_bytes)).convert('RGB')
+        elif img_path is not None:
+            image = Image.open(img_path).convert('RGB')
+        else:
+            raise ValueError(f"ImageNet-100 row {idx} has no image bytes/path")
+
+        if self.transform:
+            image = self.transform(image)
+
+        return image, label
+
+
 class DatasetWrapper(Dataset):
     """
     Wrapper for a dataset to add a transform

@@ -48,6 +48,9 @@ class Args:
     se_reduction: int
     se_hiddensize: int
 
+    # Fixed-topology retrain: load masks from a trained checkpoint, reinit weights
+    topology_ckpt: str
+
     # Optimizer behavior when masks change
     # '' (default): keep optimizer as-is
     # 'reset': re-create optimizer when masks change
@@ -307,6 +310,14 @@ def create_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         help='If >0, fix SE bottleneck width directly (iso-hidden comparison with glia); overrides se_reduction'
+    )
+    sparsity_group.add_argument(
+        '--topology_ckpt',
+        type=str,
+        default='',
+        help='Path to a trained checkpoint (resume.pth). If set, load its Conv2d_CHT masks '
+             '(topology) into a freshly-initialized model, freeze the topology, and retrain. '
+             'Use together with link_update_ratio=0 use_ss=False.'
     )
 
     # Task parameters
