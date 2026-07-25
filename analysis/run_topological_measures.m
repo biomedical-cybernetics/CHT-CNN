@@ -77,30 +77,43 @@ function [T, gm] = run_topological_measures(mat_path, measure_funcs_dir, out_csv
     T = cell2table(rows, 'VariableNames', varnames);
     disp(T);
 
-    % --- Whole-network measures on the connected layered graph (construction A) ---
-    if isfield(S, 'A_global')
-        A = full(S.A_global);
-        fprintf('\n[GLOBAL] connected layered graph: %d nodes, %d edges\n', ...
-                size(A,1), nnz(A)/2);
-        gm = compute_topological_measures_v3(A, request);
-        Gnames = fieldnames(gm);
-        for i = 1:numel(Gnames)
-            v = gm.(Gnames{i});
-            if isscalar(v)
-                fprintf('  %-18s = %g\n', Gnames{i}, v);
-            end
-        end
-        if ~isempty(out_csv)
-            [p, base, ~] = fileparts(out_csv);
-            gout = fullfile(p, [base '_global.mat']);
-            save(gout, 'gm');
-            fprintf('[OK] Wrote global measures to %s\n', gout);
-        end
-    end
-
+    % Persist the per-layer CSV IMMEDIATELY, BEFORE touching the (heavier and
+    % more failure-prone) whole-network graph. This guarantees that a crash in
+    % the global-graph measures can never lose the per-layer results we have
+    % already computed.
     if ~isempty(out_csv)
         writetable(T, out_csv);
-        fprintf('\n[OK] Wrote results to %s\n', out_csv);
+        fprintf('\n[OK] Wrote per-layer results to %s\n', out_csv);
+    end
+
+    % --- Whole-network measures on the connected layered graph (construction A) ---
+    % Wrapped in try/catch so a global-graph failure degrades gracefully (gm
+    % stays empty -> NaN row in the batch summary) instead of aborting and
+    % discarding the per-layer CSV written above.
+    if isfield(S, 'A_global')
+        try
+            A = full(S.A_global);
+            fprintf('\n[GLOBAL] connected layered graph: %d nodes, %d edges\n', ...
+                    size(A,1), nnz(A)/2);
+            gm = compute_topological_measures_v3(A, request);
+            Gnames = fieldnames(gm);
+            for i = 1:numel(Gnames)
+                v = gm.(Gnames{i});
+                if isscalar(v)
+                    fprintf('  %-18s = %g\n', Gnames{i}, v);
+                end
+            end
+            if ~isempty(out_csv)
+                [p, base, ~] = fileparts(out_csv);
+                gout = fullfile(p, [base '_global.mat']);
+                save(gout, 'gm');
+                fprintf('[OK] Wrote global measures to %s\n', gout);
+            end
+        catch err
+            warning(['Global measures failed on %s: %s. ' ...
+                     'Per-layer CSV was still saved.'], mat_path, err.message);
+            gm = struct();
+        end
     end
 end
 
