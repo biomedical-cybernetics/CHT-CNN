@@ -167,13 +167,18 @@ def _build_global_resnet(state):
     edges.append((prev, g_in, stem))
 
     for (_, _, prefix) in blocks:
-        c1 = masks[prefix + 'conv1']            # (out, in)
-        c2 = masks[prefix + 'conv2']            # (out, out)
-        out_ch = c1.shape[0]
-        g_mid = add_group(out_ch)
-        g_out = add_group(out_ch)
-        edges.append((g_mid, prev, c1))         # conv1: prev -> mid
-        edges.append((g_out, g_mid, c2))        # conv2: mid  -> out
+        # BasicBlock has conv1,conv2; Bottleneck has conv1,conv2,conv3. Chain
+        # them in order; each intermediate conv output is its own node group,
+        # and the LAST conv's output is the block output that receives the skip.
+        convs = [masks[prefix + cn] for cn in ('conv1', 'conv2', 'conv3')
+                 if (prefix + cn) in masks]
+        cur = prev
+        for cadj in convs:
+            g = add_group(cadj.shape[0])
+            edges.append((g, cur, cadj))        # conv: cur -> g
+            cur = g
+        g_out = cur                             # block output = last conv output
+        out_ch = convs[-1].shape[0]
         ds_key = prefix.rstrip('.') + '.downsample.0'
         if ds_key in ds:
             edges.append((g_out, prev, ds[ds_key]))                       # downsample skip
