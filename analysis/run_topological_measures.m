@@ -1,4 +1,4 @@
-function run_topological_measures(mat_path, measure_funcs_dir, out_csv)
+function [T, gm] = run_topological_measures(mat_path, measure_funcs_dir, out_csv)
 % Run the network topological measures on each layer's bipartite topology
 % exported by analysis/export_topology_mats.py.
 %
@@ -32,6 +32,7 @@ function run_topological_measures(mat_path, measure_funcs_dir, out_csv)
     addpath(measure_funcs_dir);
 
     S = load(mat_path);
+    gm = struct();          % whole-network measures (empty unless A_global exists)
     n = numel(S.bip);
 
     % General measures to request from compute_topological_measures_v3.
