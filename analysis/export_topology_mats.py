@@ -24,6 +24,16 @@ Output .mat contents (1-based cell arrays on the MATLAB side):
 import argparse
 import os
 import re
+import sys
+
+# Some checkpoints (e.g. *-best-acc.pth) pickle repo objects (Args / CHTConfig),
+# so torch.load must be able to import the repo's modules. Make the CHT-Conv
+# root importable and give config.py's DISK_BASE/CKPT_DIR a placeholder.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+os.environ.setdefault('DISK_BASE', _REPO_ROOT)
+os.environ.setdefault('CKPT_DIR', '.')
 
 import numpy as np
 import torch
